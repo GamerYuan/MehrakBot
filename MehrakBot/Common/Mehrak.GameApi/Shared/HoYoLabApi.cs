@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Mehrak.Domain.Shared.Models;
 using Mehrak.Domain.Shared.Services;
+using Mehrak.Domain.Shared.Telemetry;
 using Mehrak.GameApi.Shared.Types;
 using Microsoft.Extensions.Logging;
 
@@ -35,17 +36,24 @@ internal static class HoYoLabRetcodes
 
 /// <summary>
 /// Failure copy for one endpoint. All values are controlled strings owned by the bot; upstream response text is
-/// never interpolated into a user-visible message.
+/// never interpolated into a user-visible message. Endpoints without a justified exception use
+/// <see cref="Default"/> by leaving <see cref="HoYoLabRequest.Failures"/> unset.
 /// </summary>
 internal sealed record HoYoLabFailureMessages
 {
+    private const string GenericFailure =
+        "An unknown error occurred when accessing HoYoLAB API. Please try again later";
+
+    /// <summary>Shared failure copy for endpoints that do not need endpoint-specific messages.</summary>
+    public static HoYoLabFailureMessages Default { get; } = new();
+
     public string Unauthorized { get; init; } = "Invalid HoYoLAB UID or Cookies. Please authenticate again.";
 
     /// <summary>Returned when a successful HTTP response contains no parseable JSON envelope.</summary>
-    public required string Parse { get; init; }
+    public string Parse { get; init; } = GenericFailure;
 
     /// <summary>Returned for every non-success HTTP status code.</summary>
-    public required string NonSuccessStatus { get; init; }
+    public string NonSuccessStatus { get; init; } = GenericFailure;
 }
 
 /// <summary>
@@ -68,7 +76,15 @@ internal sealed record HoYoLabRequest
     /// <summary>Cookie header template; {0} is the ltuid and {1} is the ltoken.</summary>
     public string CookieFormat { get; init; } = "ltuid_v2={0}; ltoken_v2={1}";
 
-    public required HoYoLabFailureMessages Failures { get; init; }
+    /// <summary>Failure copy; defaults to <see cref="HoYoLabFailureMessages.Default"/>.</summary>
+    public HoYoLabFailureMessages Failures { get; init; } = HoYoLabFailureMessages.Default;
+
+    /// <summary>
+    /// Optional expected-miss policy for this endpoint. Only wiki content lookups currently opt in: an HTTP 404 is
+    /// logged as a warning and the matching HTTP span is normalized by the Application trace processor. The result
+    /// mapping is unchanged, so callers still receive <see cref="StatusCode.ExternalServerError"/>.
+    /// </summary>
+    public ExpectedDependencyKind ExpectedDependency { get; init; } = ExpectedDependencyKind.None;
 }
 
 /// <summary>
@@ -196,6 +212,19 @@ internal static class HoYoLabApi
     }
 
     /// <summary>
+    /// Builds a controlled failure for a parsed envelope whose required endpoint structure is malformed. The log is
+    /// bounded and redacted exactly like a parse failure, and the message is owned by the calling service.
+    /// </summary>
+    internal static Result<GameApiResponse<T>> InvalidEndpointData<T>(string? requestUri, ILogger logger,
+        ulong userId, string errorMessage) where T : class
+    {
+        logger.LogError(LogMessages.FailedToParseResponse, GameApiLog.Endpoint(requestUri),
+            GameApiLog.ContextId(userId), GameApiLog.SafeQueryParameters(requestUri), null, null,
+            GameApiLog.OmittedMarker);
+        return Result<GameApiResponse<T>>.Failure(StatusCode.ExternalServerError, errorMessage, requestUri);
+    }
+
+    /// <summary>
     /// Reads a numeric retcode from a raw JSON node, accepting values encoded as strings.
     /// </summary>
     internal static bool TryReadRetcode(JsonNode? node, out int retcode)
@@ -277,6 +306,10 @@ internal static class HoYoLabApi
         Func<string, T?> parse, Func<T, int> retcodeSelector, bool envelopeDiagnostics, int? authRetcode,
         CancellationToken cancellationToken) where T : class
     {
+        using var expectedDependency = request.ExpectedDependency == ExpectedDependencyKind.None
+            ? null
+            : ExpectedDependency.Begin(request.ExpectedDependency);
+
         if (request.RequiresCredentials && !LTokenValidator.IsValidLToken(credentials.LToken))
         {
             // Reject malformed credential characters/lengths before building the Cookie header. HttpHeaders.Add
@@ -308,9 +341,23 @@ internal static class HoYoLabApi
                 ? GameApiLogBodyCapture.NotRead(contentType, response.Content.Headers.ContentLength)
                 : await GameApiLogBodyReader.ReadAsync(response.Content, cancellationToken);
 
-            logger.LogError(LogMessages.NonSuccessStatusCode, response.StatusCode, endpoint, safeQueryParameters,
-                capture.ContentType, capture.ContentLength,
-                RenderDiagnosticBody(capture, envelopeDiagnostics, parse, retcodeSelector, authRetcode));
+            var diagnosticBody = RenderDiagnosticBody(capture, envelopeDiagnostics, parse, retcodeSelector,
+                authRetcode);
+            var expectedContentMiss =
+                request.ExpectedDependency == ExpectedDependencyKind.WikiContentLookup &&
+                response.StatusCode == HttpStatusCode.NotFound;
+
+            if (expectedContentMiss)
+            {
+                logger.LogWarning(LogMessages.NonSuccessStatusCode, response.StatusCode, endpoint,
+                    safeQueryParameters, capture.ContentType, capture.ContentLength, diagnosticBody);
+            }
+            else
+            {
+                logger.LogError(LogMessages.NonSuccessStatusCode, response.StatusCode, endpoint,
+                    safeQueryParameters, capture.ContentType, capture.ContentLength, diagnosticBody);
+            }
+
             return Result<T>.Failure(StatusCode.ExternalServerError, request.Failures.NonSuccessStatus,
                 request.RequestUri);
         }

@@ -1,8 +1,12 @@
-﻿using Amazon.S3;
+﻿using System.Net;
+using Amazon.S3;
 using Amazon.S3.Model;
+using Mehrak.Domain.Shared.Common;
+using Mehrak.Domain.Shared.Telemetry;
 using Mehrak.Infrastructure.Shared.Config;
 using Mehrak.Infrastructure.Shared.Storage;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -72,7 +76,159 @@ public class ImageRepositoryTests
         s3.Verify(x => x.GetObjectMetadataAsync(It.IsAny<GetObjectMetadataRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Test]
+    public async Task FileExistsAsync_NotFound_MarksExistenceProbeAndReturnsFalse()
+    {
+        var s3 = new Mock<IAmazonS3>();
+        ExpectedDependencyKind observedKind = ExpectedDependencyKind.None;
+        s3.Setup(x => x.GetObjectMetadataAsync(It.IsAny<GetObjectMetadataRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<GetObjectMetadataRequest, CancellationToken>((_, _) =>
+                observedKind = ExpectedDependency.Current)
+            .ThrowsAsync(new AmazonS3Exception("missing") { StatusCode = HttpStatusCode.NotFound });
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var repository = CreateRepository(s3.Object, cache);
+
+        var exists = await repository.FileExistsAsync("genshin/test.png");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(exists, Is.False);
+            Assert.That(observedKind, Is.EqualTo(ExpectedDependencyKind.ExistenceProbe));
+            Assert.That(ExpectedDependency.Current, Is.EqualTo(ExpectedDependencyKind.None));
+        });
+    }
+
+    [Test]
+    public async Task FileExistsAsync_NotFound_DoesNotLogAnError()
+    {
+        var s3 = new Mock<IAmazonS3>();
+        s3.Setup(x => x.GetObjectMetadataAsync(It.IsAny<GetObjectMetadataRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new AmazonS3Exception("missing") { StatusCode = HttpStatusCode.NotFound });
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var logger = new CapturingLogger<ImageRepository>();
+        var repository = CreateRepository(s3.Object, cache, logger);
+
+        var exists = await repository.FileExistsAsync("genshin/test.png");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(exists, Is.False);
+            Assert.That(logger.Levels, Does.Not.Contain(LogLevel.Error));
+        });
+    }
+
+    [Test]
+    public async Task FileExistsAsync_MissingBucket_LogsErrorAndReturnsFalse()
+    {
+        var s3 = new Mock<IAmazonS3>();
+        s3.Setup(x => x.GetObjectMetadataAsync(It.IsAny<GetObjectMetadataRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new AmazonS3Exception("bucket missing")
+            {
+                StatusCode = HttpStatusCode.NotFound,
+                ErrorCode = "NoSuchBucket"
+            });
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var logger = new CapturingLogger<ImageRepository>();
+        var repository = CreateRepository(s3.Object, cache, logger);
+
+        var exists = await repository.FileExistsAsync("genshin/test.png");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(exists, Is.False);
+            Assert.That(logger.Levels, Does.Contain(LogLevel.Error));
+        });
+    }
+
+    [Test]
+    public async Task FileExistsAsync_ServerError_ReturnsFalseAndLogsError()
+    {
+        var s3 = new Mock<IAmazonS3>();
+        s3.Setup(x => x.GetObjectMetadataAsync(It.IsAny<GetObjectMetadataRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new AmazonS3Exception("denied") { StatusCode = HttpStatusCode.InternalServerError });
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var logger = new CapturingLogger<ImageRepository>();
+        var repository = CreateRepository(s3.Object, cache, logger);
+
+        var exists = await repository.FileExistsAsync("genshin/test.png");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(exists, Is.False);
+            Assert.That(logger.Levels, Does.Contain(LogLevel.Error));
+        });
+    }
+
+    [Test]
+    public async Task DownloadFileToStreamAsync_NotFound_IsNotMarkedAsExistenceProbe()
+    {
+        var s3 = new Mock<IAmazonS3>();
+        ExpectedDependencyKind observedKind = ExpectedDependencyKind.ExistenceProbe;
+        s3.Setup(x => x.GetObjectAsync(It.IsAny<GetObjectRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<GetObjectRequest, CancellationToken>((_, _) => observedKind = ExpectedDependency.Current)
+            .ThrowsAsync(new AmazonS3Exception("missing") { StatusCode = HttpStatusCode.NotFound });
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var repository = CreateRepository(s3.Object, cache);
+
+        await Assert.ThrowsAsync<ImageNotFoundException>(async () =>
+            await repository.DownloadFileToStreamAsync("genshin/test.png"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(observedKind, Is.EqualTo(ExpectedDependencyKind.None));
+            Assert.That(ExpectedDependency.Current, Is.EqualTo(ExpectedDependencyKind.None));
+        });
+    }
+
+    [Test]
+    public void InvalidateCache_LogsKeyWithoutLineBreaksAndKeepsRawCacheKey()
+    {
+        const string key = "genshin/a\u001b[2J\r\nSPLIT\u000b\u000c\u0085B\u2028C\u2029D.png";
+        var s3 = new Mock<IAmazonS3>();
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var logger = new CapturingLogger<ImageRepository>();
+        var repository = CreateRepository(s3.Object, cache, logger);
+
+        repository.InvalidateCache(key);
+
+        Assert.Multiple(() =>
+        {
+            var message = logger.Messages.Single();
+            Assert.That(message.IndexOfAny(['\r', '\n', '\u0085', '\u2028', '\u2029']), Is.EqualTo(-1));
+            Assert.That(message.Any(char.IsControl), Is.False);
+            Assert.That(message, Does.Contain("genshin/a[2J"));
+            Assert.That(cache.TryGetValue(key, out var cached), Is.True);
+            Assert.That(cached, Is.False);
+        });
+    }
+
     private static ImageRepository CreateRepository(IAmazonS3 s3, IMemoryCache cache) =>
         new(s3, Options.Create(new S3StorageConfig { Bucket = "test-bucket" }),
             NullLogger<ImageRepository>.Instance, cache);
+
+    private static ImageRepository CreateRepository(IAmazonS3 s3, IMemoryCache cache,
+        ILogger<ImageRepository> logger) =>
+        new(s3, Options.Create(new S3StorageConfig { Bucket = "test-bucket" }), logger, cache);
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<LogLevel> Levels { get; } = [];
+        public List<string> Messages { get; } = [];
+
+        public IDisposable BeginScope<TState>(TState state) where TState : notnull => NoopScope.Instance;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Levels.Add(logLevel);
+            Messages.Add(formatter(state, exception));
+        }
+    }
+
+    private sealed class NoopScope : IDisposable
+    {
+        public static NoopScope Instance { get; } = new();
+        public void Dispose() { }
+    }
 }
