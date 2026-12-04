@@ -349,13 +349,15 @@ public class CommandOutcomePresenterTests
             CheckInItem.Completed(Game.ZenlessZoneZero, CheckInOutcome.AlreadyCheckedIn),
             CheckInItem.Completed(Game.HonkaiImpact3, CheckInOutcome.NoValidProfile),
             CheckInItem.Completed(Game.TearsOfThemis, CheckInOutcome.Unknown),
+            CheckInItem.Completed(Game.PetitPlanet, CheckInOutcome.Succeeded),
             CheckInItem.Completed(Game.Unsupported, CheckInOutcome.Unknown),
             CheckInItem.Failed(Game.Genshin, new(CommandErrorCode.Timeout, CommandErrorTarget.DailyCheckIn)),
             CheckInItem.Failed(Game.Genshin, new(CommandErrorCode.ApiUnavailable, CommandErrorTarget.DailyCheckIn))
         ], OperationOutcome.Partial));
         Assert.That(Text(presentation), Is.EqualTo(new[] { "Honkai: Star Rail: Check-in successful!\n" +
             "Zenless Zone Zero: Already checked in today.\nHonkai Impact 3rd: No valid account found.\nTears of Themis: Unknown status.\n" +
-            "Unsupported: Unknown status.\nGenshin Impact: Check-in timed out.\nGenshin Impact: Unable to retrieve game data. Please try again later." }));
+            "Petit Planet: Check-in successful!\nUnsupported: Unknown status.\nGenshin Impact: Check-in timed out.\n" +
+            "Genshin Impact: Unable to retrieve game data. Please try again later." }));
         Assert.That(presentation.IsEphemeral, Is.True);
     }
 

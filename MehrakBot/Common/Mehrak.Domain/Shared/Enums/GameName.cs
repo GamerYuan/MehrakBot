@@ -14,7 +14,8 @@ public enum Game
     HonkaiStarRail,
     ZenlessZoneZero,
     HonkaiImpact3,
-    TearsOfThemis
+    TearsOfThemis,
+    PetitPlanet
 }
 
 public static class GameEnumExtensions
@@ -28,6 +29,7 @@ public static class GameEnumExtensions
             Game.ZenlessZoneZero => "Zenless Zone Zero",
             Game.HonkaiImpact3 => "Honkai Impact 3rd",
             Game.TearsOfThemis => "Tears of Themis",
+            Game.PetitPlanet => "Petit Planet",
             _ => gameName.ToString()
         };
     }
