@@ -55,6 +55,7 @@ public class CommandResultMappingTests
             CheckInItem.Completed(Game.ZenlessZoneZero, CheckInOutcome.NoValidProfile),
             CheckInItem.Completed(Game.HonkaiImpact3, CheckInOutcome.Unknown),
             CheckInItem.Failed(Game.TearsOfThemis, new(CommandErrorCode.Timeout, CommandErrorTarget.DailyCheckIn)),
+            CheckInItem.Completed(Game.PetitPlanet, CheckInOutcome.Succeeded),
             CheckInItem.NotAttempted(Game.Unsupported)
         ], OperationOutcome.Partial);
     }

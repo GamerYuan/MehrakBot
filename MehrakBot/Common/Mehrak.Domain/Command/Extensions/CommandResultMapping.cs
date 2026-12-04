@@ -84,6 +84,7 @@ public static partial class ProtobufMappingExtensions
         Game.ZenlessZoneZero => Proto.CommandGame.ZenlessZoneZero,
         Game.HonkaiImpact3 => Proto.CommandGame.HonkaiImpact3,
         Game.TearsOfThemis => Proto.CommandGame.TearsOfThemis,
+        Game.PetitPlanet => Proto.CommandGame.PetitPlanet,
         _ => throw new ArgumentException("Unknown game.", nameof(game))
     };
 
@@ -95,6 +96,7 @@ public static partial class ProtobufMappingExtensions
         Proto.CommandGame.ZenlessZoneZero => Game.ZenlessZoneZero,
         Proto.CommandGame.HonkaiImpact3 => Game.HonkaiImpact3,
         Proto.CommandGame.TearsOfThemis => Game.TearsOfThemis,
+        Proto.CommandGame.PetitPlanet => Game.PetitPlanet,
         _ => throw new ArgumentException("Unknown game.", nameof(game))
     };
 

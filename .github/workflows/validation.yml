@@ -35,6 +35,12 @@ jobs:
           git config --global lfs.transfer.enableHrefRewrite true
 
       - name: Checkout Submodule and Pull LFS
+        env:
+          GIT_CONFIG_COUNT: "2"
+          GIT_CONFIG_KEY_0: "http.https://git.yuan-dev.com/.extraHeader"
+          GIT_CONFIG_VALUE_0: "CF-Access-Client-Id: ${{ secrets.CF_ACCESS_CLIENT_ID }}"
+          GIT_CONFIG_KEY_1: "http.https://git.yuan-dev.com/.extraHeader"
+          GIT_CONFIG_VALUE_1: "CF-Access-Client-Secret: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}"
         run: |
           git submodule update --init --recursive
 

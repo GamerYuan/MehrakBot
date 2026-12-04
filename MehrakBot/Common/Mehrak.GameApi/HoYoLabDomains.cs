@@ -36,6 +36,11 @@ public static class HoYoLabDomains
     public const string ZzzOpsApi = "https://public-operation-nap.hoyolab.com";
 
     /// <summary>
+    /// HoYoLAB activity API host used by activity-based sign-in endpoints
+    /// </summary>
+    public const string ActPublicApi = "https://sg-act-public-api.hoyolab.com";
+
+    /// <summary>
     /// HoYoLAB account API host
     /// </summary>
     public const string AccountApi = "https://api-account-os.hoyolab.com";

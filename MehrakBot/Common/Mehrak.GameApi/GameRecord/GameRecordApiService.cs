@@ -63,6 +63,7 @@ public class GameRecordApiService : IApiService<IEnumerable<GameRecordDto>, Game
                             "Honkai: Star Rail" => Game.HonkaiStarRail,
                             "Zenless Zone Zero" => Game.ZenlessZoneZero,
                             "Tears of Themis" => Game.TearsOfThemis,
+                            "Petit Planet" => Game.PetitPlanet,
                             _ => Game.Unsupported
                         },
                         HasRole = x.HasRole ?? false,
