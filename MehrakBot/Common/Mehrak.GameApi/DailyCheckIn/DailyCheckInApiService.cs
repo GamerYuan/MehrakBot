@@ -24,7 +24,8 @@ public class DailyCheckInApiService : IApiService<CheckInStatus, CheckInApiConte
         { Game.HonkaiStarRail, $"{HoYoLabDomains.PublicApi}/event/luna/hkrpg/os/sign" },
         { Game.ZenlessZoneZero, $"{HoYoLabDomains.PublicApi}/event/luna/zzz/os/sign" },
         { Game.HonkaiImpact3, $"{HoYoLabDomains.PublicApi}/event/mani/sign" },
-        { Game.TearsOfThemis, $"{HoYoLabDomains.PublicApi}/event/luna/nxx/os/sign" }
+        { Game.TearsOfThemis, $"{HoYoLabDomains.PublicApi}/event/luna/nxx/os/sign" },
+        { Game.PetitPlanet, $"{HoYoLabDomains.ActPublicApi}/event/luna/hyg/os/sign" }
     };
 
     private static readonly Dictionary<Game, string> CheckInActIds = new()
@@ -33,7 +34,8 @@ public class DailyCheckInApiService : IApiService<CheckInStatus, CheckInApiConte
         { Game.HonkaiStarRail, "e202303301540311" },
         { Game.ZenlessZoneZero, "e202406031448091" },
         { Game.HonkaiImpact3, "e202110291205111" },
-        { Game.TearsOfThemis, "e202202281857121" }
+        { Game.TearsOfThemis, "e202202281857121" },
+        { Game.PetitPlanet, "e202611201450041" }
     };
 
     public DailyCheckInApiService(IHttpClientFactory httpClientFactory, ILogger<DailyCheckInApiService> logger)
@@ -60,6 +62,8 @@ public class DailyCheckInApiService : IApiService<CheckInStatus, CheckInApiConte
             var headers = new List<KeyValuePair<string, string>>();
             if (context.Game == Game.ZenlessZoneZero)
                 headers.Add(new KeyValuePair<string, string>("X-Rpc-Signgame", "zzz"));
+            else if (context.Game == Game.PetitPlanet)
+                headers.Add(new KeyValuePair<string, string>("X-Rpc-Signgame", "hyg"));
 
             var envelope = await HoYoLabApi.SendEnvelopeAsync<object>(
                 new HoYoLabRequest
