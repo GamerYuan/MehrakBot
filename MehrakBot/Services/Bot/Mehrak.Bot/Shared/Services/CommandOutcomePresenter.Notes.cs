@@ -27,7 +27,7 @@ internal static partial class CommandOutcomePresenter
             ExpeditionOutcome.InProgress when notes.Expeditions.CompletionAt is { } time => $"Completes {Timestamp(time, 'R')}",
             _ => "Unknown"
         };
-        List<IPresentationComponent> components =
+        List<PresentationComponent> components =
         [
             new CommandText($"Real Time Notes for UID: {notes.GameUid}", TextType.Header2),
             Section("Original Resin", Count(notes.Resin), Recovery(notes.Resin, "Already Full!"), "genshin", "resin"),

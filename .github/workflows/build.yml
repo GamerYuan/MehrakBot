@@ -59,7 +59,7 @@ jobs:
           OPENCV_VERSION=$(echo "$OPENCVSHARP_VERSION" | cut -d. -f1-3)
           echo "OPENCV_VERSION=$OPENCV_VERSION" >> $GITHUB_ENV
           echo "OPENCVSHARP_VERSION=$OPENCVSHARP_VERSION" >> $GITHUB_ENV
-          echo "BASE_IMAGE_TAG=opencv-${OPENCV_VERSION}-ocvsharp-${OPENCVSHARP_VERSION}" >> $GITHUB_ENV
+          echo "BASE_IMAGE_TAG=dotnet11-opencv-${OPENCV_VERSION}-ocvsharp-${OPENCVSHARP_VERSION}" >> $GITHUB_ENV
 
       - name: Setup SixLabors License
         env:

@@ -1,4 +1,4 @@
-﻿FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+﻿FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute AS build
 WORKDIR /app
 
 COPY . .
@@ -13,7 +13,7 @@ RUN dotnet publish Services/Bot/Mehrak.Bot/Mehrak.Bot.csproj \
     -p:Version=$VERSION \
     -o /app/out
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS bot
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute AS bot
 WORKDIR /app
 
 COPY --from=build /app/out /app
