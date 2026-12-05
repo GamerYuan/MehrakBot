@@ -1,4 +1,4 @@
-﻿FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+﻿FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute AS build
 WORKDIR /app
 
 COPY . .
@@ -16,7 +16,7 @@ RUN --mount=type=secret,id=sixlabors-license \
     -o /app/out && \
     rm -f sixlabors.lic
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS dashboard
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute AS dashboard
 WORKDIR /app
 
 COPY --from=build /app/out /app

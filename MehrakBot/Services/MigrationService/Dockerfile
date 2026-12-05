@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute AS build
 WORKDIR /app
 
 COPY . .
@@ -13,7 +13,7 @@ RUN dotnet publish Services/MigrationService/Mehrak.MigrationService/Mehrak.Migr
     -p:Version=$VERSION \
     -o /app/out
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS migration
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute AS migration
 WORKDIR /app
 
 COPY --from=build /app/out /app

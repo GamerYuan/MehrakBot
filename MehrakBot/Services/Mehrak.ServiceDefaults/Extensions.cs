@@ -48,7 +48,7 @@ public static class Extensions
             .WithTracing(tracing =>
             {
                 tracing
-                    .AddAspNetCoreInstrumentation()
+                    .AddSource("Microsoft.AspNetCore")
                     .AddHttpClientInstrumentation()
                     .AddGrpcClientInstrumentation();
             })
@@ -57,7 +57,8 @@ public static class Extensions
                 metrics
                     .AddAspNetCoreInstrumentation()
                     .AddHttpClientInstrumentation()
-                    .AddRuntimeInstrumentation();
+                    .AddRuntimeInstrumentation()
+                    .AddMeter("Microsoft.Extensions.Caching.Memory.MemoryCache");
             });
 
         builder.AddOpenTelemetryExporters();

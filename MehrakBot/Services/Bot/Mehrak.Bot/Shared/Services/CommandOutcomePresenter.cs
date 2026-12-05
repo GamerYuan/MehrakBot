@@ -51,7 +51,7 @@ internal static partial class CommandOutcomePresenter
             return PrivateText(errors.Length > 0 ? string.Join('\n', errors) : "No characters found.");
 
         var mentionStyle = outcome.Game is Game.ZenlessZoneZero or Game.HonkaiImpact3 ? TextType.Header3 : TextType.Plain;
-        List<IPresentationComponent> components = [new CommandText($"<@{userId}>", mentionStyle)];
+        List<PresentationComponent> components = [new CommandText($"<@{userId}>", mentionStyle)];
         components.AddRange(images.Select(x => Attachment(x.Image!)));
         return new(components, false, false, errors.Length > 0 ? string.Join('\n', errors) : null);
     }
@@ -85,7 +85,7 @@ internal static partial class CommandOutcomePresenter
         if (outcome.Image == null)
             return PrivateText(SafeErrorText(null));
 
-        List<IPresentationComponent> components = [new CommandText($"<@{userId}>'s {mode} Summary{floor}", TextType.Header3)];
+        List<PresentationComponent> components = [new CommandText($"<@{userId}>'s {mode} Summary{floor}", TextType.Header3)];
         if (outcome.Mode != EndgameMode.SimulatedBattleTrial)
         {
             List<string> cycle = [];

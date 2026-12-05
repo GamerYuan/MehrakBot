@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
+- [.NET 11 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/11.0)
 - [Docker](https://www.docker.com/)
 - [Visual Studio](https://visualstudio.microsoft.com/)/[Jetbrains Rider](https://www.jetbrains.com/rider/)/[Visual Studio Code](https://code.visualstudio.com/) w/ [C# Dev Kit](https://marketplace.visualstudio.com/items?itemName=ms-dotnettools.csdevkit)
 - [Discord Developer Account](https://discord.com/developers) and an [App Token](https://docs.discord.com/developers/quick-start/getting-started)
@@ -41,6 +41,12 @@ docker compose --env-file .env.local up -d
 
 Once the services are running, you should see the Bot online, and you can start interacting with the Bot through slash commands
 Should you not see a newly added command or an error saying `Command is outdated` when invoking your command, press `Ctrl + R` to reload Discord and try again
+
+## Building the ImageProcessor container
+
+The ImageProcessor uses a custom Ubuntu 26.04 builder for OpenCV and OpenCvSharp. Before tagging a .NET 11 release, run the **Build Base Image** workflow with the OpenCV and OpenCvSharp versions used by the ImageProcessor. It publishes a `dotnet11-opencv-<version>-ocvsharp-<version>` tag without overwriting .NET 10 tags. For a local build, build `MehrakBot/Services/ImageProcessor/Dockerfile.base` with the same version arguments and tag it with the name expected by the ImageProcessor Dockerfile.
+
+Run the final Linux x64 image on a deployment-compatible host (x86-64-v2 or newer). Exercise weapon image processing and NSFW classification to verify OpenCV and ONNX load in the runtime image, not just the builder.
 
 ## Making Changes
 

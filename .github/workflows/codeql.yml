@@ -33,11 +33,11 @@ jobs:
         with:
           fetch-depth: 1
 
-      # Install .NET 9.0 SDK (preview until GA release)
-      - name: Setup .NET 10.0 SDK
+      - name: Setup .NET SDK
+        if: matrix.language == 'csharp'
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "10.0.x"
+          global-json-file: MehrakBot/global.json
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4

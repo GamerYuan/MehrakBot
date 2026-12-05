@@ -25,7 +25,7 @@ dotnet test --filter "FullyQualifiedName~GenshinCharacter"
 
 ## Prerequisites
 
-- **.NET 10 SDK**
+- **.NET 11 SDK** (see `MehrakBot/global.json`)
 - **Aspire CLI** — install globally: `dotnet tool install -g aspire`
 - **Docker** — tests use Testcontainers (PostgreSQL, Redis, LocalStack); they will fail without a running Docker daemon
 - **Git LFS + submodules** — assets live in `MehrakBot/Assets/` as a submodule with LFS files:
@@ -86,13 +86,13 @@ Discord User -> Bot Module -> CommandExecutorService -> gRPC -> GrpcApplicationS
 3. An `IApplicationService` implementation in Application
 4. A `services.AddKeyedTransient<IApplicationService, T>(key)` registration in the game's `*ApplicationServiceExtensions.cs`
 5. If card command: register `ICardService<TData>` (singleton) and optionally `RegisterAsyncInitializableFor`
-6. Update help text in `HelpCommandModule`
+6. Keep command descriptions and help examples in the Bot module's attributes; `Mehrak.Bot.Generators` builds the help registry consumed by `HelpCommandModule`.
 
 **Card rendering.** Card renderers derive from `CardServiceBase<TData>` and implement `LoadStaticResourcesAsync` / `RenderCardAsync`; the base owns the request lifecycle, creates the request-local background, encodes JPEG, logs, times, and disposes request-scoped assets added to `DisposableBag`. Long-lived resources (preloaded images, `StaticBackground`) are owned by the singleton service, not request bags; dispose them from the service when it implements `IDisposable`. Application services build deterministic SHA256 cache filenames via `GetCardFileName(...)` with a renderer fingerprint/version; bump the version when rendered output changes and check `AttachmentExistsAsync` before regenerating. Draw the shared attribution with `AttributionRenderer.DrawAttribution` instead of duplicating the text.
 
-**Seven EF DbContexts** in `Mehrak.Infrastructure`: `CharacterDbContext`, `RelicDbContext`, `UserDbContext`, `CodeRedeemDbContext`, `DashboardAuthDbContext`, `DocumentationDbContext`, `ReleaseNoteDbContext`. Migration commands must specify `--context <Name>`. Do not hand-edit generated migration files; `MigrationService` applies all seven at AppHost startup.
+**Seven EF DbContexts** in `Mehrak.Infrastructure`: `CharacterDbContext`, `RelicDbContext`, `UserDbContext`, `CodeRedeemDbContext`, `DashboardAuthDbContext`, `DocumentationDbContext`, `ReleaseNoteDbContext`. Restore the pinned `dotnet-ef` tool with `dotnet tool restore`. Use `--context <Name>` when authoring migrations. Do not hand-edit generated migration files; `MigrationService` applies all seven at AppHost startup.
 
-**Source generator** (`Mehrak.Bot.Generators`) targets `netstandard2.0` — cannot reference .NET 10 APIs.
+**Source generator** (`Mehrak.Bot.Generators`) targets `netstandard2.0` — only APIs available to `netstandard2.0` can be used in the generator itself.
 
 ## Code Style
 
@@ -106,7 +106,7 @@ From `.editorconfig` — these differ from C# defaults:
 
 ## Technology Stack
 
-- **.NET 10.0** (all projects; source generator targets `netstandard2.0`)
+- **.NET 11 / C# 15** with Runtime Async enabled in `MehrakBot/Directory.Build.targets`. Pass `-p:UseRuntimeAsync=false` to compare without it. The `netstandard2.0` source generator is excluded.
 - **Discord:** NetCord 1.0.0-beta.30
 - **gRPC:** Grpc.AspNetCore 2.85.0 / Google.Protobuf 3.36.2
 - **Images:** SixLabors.ImageSharp 4 + OpenCvSharp4 4.13.0 (ImageProcessor also uses Microsoft.ML.OnnxRuntime)
@@ -133,10 +133,10 @@ The frontend talks to Dashboard REST endpoints for a **subset** of bot functiona
 
 ## CI & Deploy
 
-- **CI** (`validation.yml`): runs on `ubuntu-24.04` with .NET 10 SDK; does `dotnet restore` → `dotnet build --configuration Release` → `dotnet test`
+- **CI** (`validation.yml`): runs on `ubuntu-24.04` with the SDK selected by `MehrakBot/global.json`; does `dotnet restore` → `dotnet build --configuration Release` → `dotnet test`
 - **Release image builds** (`build.yml`): triggered by `v*` tags; builds and pushes Application, Bot, Dashboard, ImageProcessor, and MigrationService images to GHCR
 - **GitHub releases** (`release.yml`): triggered by `v*` tags; archives `MehrakBot/Assets` and creates the release
-- Application Dockerfile uses a custom base image with OpenCV/OpenCvSharp preinstalled (`ghcr.io/gameryuan/mehrak-app-base`)
+- ImageProcessor's Dockerfile uses a custom build image with OpenCV/OpenCvSharp preinstalled (`ghcr.io/gameryuan/mehrakbot/mehrak-app-base`). Application uses the stock .NET SDK image.
 
 ## Docs
 

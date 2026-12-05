@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0
+FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute
 
 RUN --mount=type=cache,target=/var/cache/apt \
     --mount=type=cache,target=/var/lib/apt/lists \
@@ -15,7 +15,7 @@ RUN --mount=type=cache,target=/var/cache/apt \
       git \
       ccache \
       libtbb-dev \
-      libatlas-base-dev \
+      libopenblas-dev \
       libgtk-3-dev \
       libavcodec-dev \
       libavformat-dev \
@@ -107,9 +107,17 @@ RUN --mount=type=cache,target=/root/.ccache \
     cmake --build /opencvsharp/make --parallel "$(nproc)"; \
     cmake --install /opencvsharp/make; \
     rm -rf /opencv /opencv_contrib; \
-    cp /opencvsharp/make/OpenCvSharpExtern/libOpenCvSharpExtern.so /usr/lib/; \
-    mkdir -p /artifacts; \
-    cp /opencvsharp/make/OpenCvSharpExtern/libOpenCvSharpExtern.so /artifacts/
+    install -D -m 755 /opencvsharp/make/OpenCvSharpExtern/libOpenCvSharpExtern.so /artifacts/libOpenCvSharpExtern.so; \
+    ldd /artifacts/libOpenCvSharpExtern.so > /tmp/opencv-libs; \
+    if grep -F 'not found' /tmp/opencv-libs; then exit 1; fi; \
+    awk '$2 == "=>" && $3 ~ /^\// {print $3}' /tmp/opencv-libs > /tmp/opencv-lib-paths; \
+    while IFS= read -r lib; do \
+      owners="$(dpkg-query -S "$(realpath "$lib")" || dpkg-query -S "$lib")"; \
+      printf '%s\n' "$owners" | cut -d: -f1; \
+    done < /tmp/opencv-lib-paths > /tmp/opencv-packages; \
+    sort -u /tmp/opencv-packages > /artifacts/opencv-runtime-packages.txt; \
+    test -s /artifacts/opencv-runtime-packages.txt; \
+    rm /tmp/opencv-libs /tmp/opencv-lib-paths /tmp/opencv-packages
 
 RUN --mount=type=cache,target=/var/cache/apt \
     --mount=type=cache,target=/var/lib/apt/lists \
