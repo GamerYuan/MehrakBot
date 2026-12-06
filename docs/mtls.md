@@ -1,0 +1,346 @@
+# Service-to-service mTLS
+
+Mehrak's internal gRPC traffic uses mutual TLS over HTTP/2 with TLS 1.3 and
+ML-DSA-87 workload credentials. There is no plaintext gRPC listener, Unix domain
+socket, TLS-terminating sidecar, or process-wide TLS override.
+
+## Trust model
+
+There is one dedicated private ML-DSA-87 CA for the mesh. Each service gets its
+own ML-DSA-87 leaf and private key, signed by that CA. Trust is shared rather
+than role-pinned:
+
+- A server accepts any client certificate that chains to the configured CA and
+  explicitly carries the `clientAuth` EKU.
+- A client accepts any server certificate that chains to the CA, explicitly
+  carries the `serverAuth` EKU, and matches the host name in its
+  `ConnectionStrings` using native .NET hostname verification. Certificates are
+  issued with exact SANs and no wildcard SANs. That exact-SAN rule is an issuer
+  policy, not an extra runtime check: native hostname verification will accept a
+  wildcard SAN if one is issued.
+- A newly issued client leaf signed by this CA can call either server. There is
+  no per-listener caller allowlist, and Certificate SANs are not parsed for
+  workload role names.
+
+Server leaves must contain every host name clients use. `application` and
+`image-processor` are the Compose service names, so the production leaves use:
+
+- `application`: `DNS:application` plus `DNS:localhost` for AppHost development
+- `image-processor`: `DNS:image-processor` plus `DNS:localhost` for AppHost development
+
+Add any deployment-specific DNS name to the corresponding server leaf. Add
+`IP:127.0.0.1` to a server leaf only if a client connects with an IP address.
+Client leaves need no particular SAN; their role-shaped file names are only an
+operator convenience.
+
+The Bot → Application, Dashboard → Application, Application → ImageProcessor,
+and Dashboard → ImageProcessor paths are the intended traffic, but they are a
+deployment convention rather than a code-enforced allowlist.
+
+## Listener layout
+
+| Service        | mTLS HTTP/2 | Plaintext health (loopback) |
+|----------------|-------------|-----------------------------|
+| Application    | `12000`     | `127.0.0.1:12001`           |
+| ImageProcessor | `13000`     | `127.0.0.1:13001`           |
+
+The mTLS listener requires a client certificate, offers TLS 1.3 only, and
+advertises only `h2`. Both sides validate the peer chain against the configured
+CA and then require the peer leaf to contain the expected EKU explicitly: a
+certificate with no EKU extension is rejected even though a chain policy's
+application policy alone would treat it as valid for every purpose. The health listener is HTTP/1.1, bound to loopback, and
+only serves `/health` and `/health/*`; every other path on that port returns
+404.
+
+The shared `UseMutualTlsServer` helper disables Kestrel's hosting URL preference
+(`PreferHostingUrls`) and `MutualTlsIdentity.ConfigureServer` discards Kestrel's
+configuration endpoint loader before adding these listeners. As a result, a
+`Kestrel:Endpoints` section, `ASPNETCORE_URLS`, `HTTP_PORTS`, and
+`ASPNETCORE_PREFERHOSTINGURLS=true` cannot add, replace, or displace the mTLS
+and loopback health listeners. The middleware additionally rejects any plaintext
+request that does not arrive on the loopback health port. Kestrel reads
+listeners once at startup; changing configuration cannot add a listener at
+runtime. Restart the process after changing `Mtls:Server` settings.
+
+Dashboard's public HTTPS ingress and cookie/OAuth behavior are unchanged.
+Discord, HoYoLAB, OTLP, and SeaweedFS traffic are outside this mesh.
+
+## Creating the PKI
+
+### Key custody
+
+The commands below are a disposable development/test example that shows the
+required artifact shapes. They are not a production CA tool and must not be run
+against a real deployment directory. The runtime has been validated with .NET 11
+and OpenSSL 3.5.5 on Ubuntu 26.04; use OpenSSL 3.5 or newer.
+
+- Keep the CA private key encrypted at rest in a separate offline issuer store
+  (removable media, offline host, or HSM-backed issuer), never in the deployment
+  checkout, a running Mehrak host, or the secret store the services read. Use a
+  distinct CA-key passphrase.
+- Generate leaves in a restricted scratch directory outside the deployment
+  directory. Use `mktemp -d` and `trap 'rm -rf "$staging"' EXIT` so CSRs,
+  extension files, and plaintext workload keys are deleted on success and on
+  failure.
+- Publish only `ca.pem` and the four password-protected `<name>.p12` bundles to
+  the deployment secret store. Never publish the CA private key, the CA-key
+  passphrase, or raw workload PEM keys.
+- Refuse to overwrite an existing `ca.pem` or bundle. Rotation is an explicit
+  operation that creates a new destination; an issuance script must stop if an
+  artifact already exists instead of silently replacing deployment keys.
+
+### Disposable example
+
+This example creates an encrypted CA in `MTLS_ISSUER_DIR`, packages leaves in a
+private temporary directory, and copies only the public CA certificate and
+protected PKCS#12 bundles to `MTLS_PUBLISH_DIR`. Use separate, non-nested
+issuer and publication directories. The example uses GNU `realpath` to resolve
+relative paths and symlinks before generating keys:
+
+```bash
+set -euo pipefail
+umask 077
+
+: "${MTLS_ISSUER_DIR:?set MTLS_ISSUER_DIR to a separate offline issuer directory}"
+: "${MTLS_PUBLISH_DIR:?set MTLS_PUBLISH_DIR to the restricted publication directory}"
+: "${MTLS_CA_KEY_PASSWORD:?set MTLS_CA_KEY_PASSWORD for the encrypted CA key}"
+: "${MTLS_CERTIFICATE_PASSWORD:?set MTLS_CERTIFICATE_PASSWORD for the PKCS#12 bundles}"
+
+MTLS_ISSUER_DIR=$(realpath -m -- "$MTLS_ISSUER_DIR")
+MTLS_PUBLISH_DIR=$(realpath -m -- "$MTLS_PUBLISH_DIR")
+issuer_prefix=${MTLS_ISSUER_DIR%/}/
+publish_prefix=${MTLS_PUBLISH_DIR%/}/
+if [[ "$issuer_prefix" == "$publish_prefix"* ||
+      "$publish_prefix" == "$issuer_prefix"* ||
+      "$MTLS_ISSUER_DIR" -ef "$MTLS_PUBLISH_DIR" ]]; then
+  echo 'Issuer and publication directories must be separate and non-nested.' >&2
+  exit 1
+fi
+
+# Check before creating any keys, including for dangling symlinks.
+for path in "$MTLS_ISSUER_DIR/ca.pem" "$MTLS_ISSUER_DIR/ca-key.pem.enc" \
+            "$MTLS_ISSUER_DIR/ca.srl" "$MTLS_PUBLISH_DIR/ca.pem" \
+            "$MTLS_PUBLISH_DIR/"{bot,dashboard,application,image-processor}.p12; do
+  if [[ -e "$path" || -L "$path" ]]; then
+    printf 'Refusing to overwrite %s\n' "$path" >&2
+    exit 1
+  fi
+done
+
+staging=$(mktemp -d)
+trap 'rm -rf "$staging"' EXIT
+install -d -m 700 "$MTLS_ISSUER_DIR" "$MTLS_PUBLISH_DIR"
+
+# Create a new CA for this disposable example. The encrypted key stays in
+# the issuer directory; ca.pem is the only CA artifact that may be published.
+openssl genpkey -algorithm mldsa87 -aes-256-cbc \
+  -pass env:MTLS_CA_KEY_PASSWORD \
+  -out "$MTLS_ISSUER_DIR/ca-key.pem.enc"
+openssl req -x509 -new -key "$MTLS_ISSUER_DIR/ca-key.pem.enc" \
+  -passin env:MTLS_CA_KEY_PASSWORD \
+  -out "$MTLS_ISSUER_DIR/ca.pem" -days 3650 \
+  -subj "/CN=Mehrak Internal mTLS Root CA" \
+  -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign"
+
+issue_leaf() {
+  name=$1
+  sans=$2
+  eku=$3
+  openssl req -new -newkey mldsa87 -nodes \
+    -keyout "$staging/$name-key.pem" -out "$staging/$name.csr" \
+    -subj "/CN=$name"
+  cat > "$staging/$name.ext" <<EOF
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=$eku
+subjectAltName=$sans
+EOF
+  openssl x509 -req -in "$staging/$name.csr" \
+    -CA "$MTLS_ISSUER_DIR/ca.pem" \
+    -CAkey "$MTLS_ISSUER_DIR/ca-key.pem.enc" \
+    -passin env:MTLS_CA_KEY_PASSWORD \
+    -CAcreateserial -CAserial "$MTLS_ISSUER_DIR/ca.srl" \
+    -days 365 -out "$staging/$name.pem" -extfile "$staging/$name.ext"
+  openssl pkcs12 -export -out "$staging/$name.p12" \
+    -inkey "$staging/$name-key.pem" -in "$staging/$name.pem" \
+    -passout env:MTLS_CERTIFICATE_PASSWORD
+  rm -f "$staging/$name-key.pem" "$staging/$name.csr" \
+    "$staging/$name.ext" "$staging/$name.pem"
+}
+
+# Minimal EKUs for each workload: clients can only authenticate as clients,
+# servers can only serve, and Application does both.
+issue_leaf bot             "DNS:bot" clientAuth
+issue_leaf dashboard       "DNS:dashboard" clientAuth
+issue_leaf application     "DNS:application,DNS:localhost" "serverAuth,clientAuth"
+issue_leaf image-processor "DNS:image-processor,DNS:localhost" serverAuth
+
+# Publish only the CA certificate and protected bundles.
+install -m 644 "$MTLS_ISSUER_DIR/ca.pem" "$MTLS_PUBLISH_DIR/ca.pem"
+install -m 600 "$staging"/*.p12 "$MTLS_PUBLISH_DIR/"
+```
+
+`issue_leaf` passes `-passout env:MTLS_CERTIFICATE_PASSWORD`, so OpenSSL reads
+the exported environment variable instead of expanding the password into the
+command line, where other local users could read it with `ps`. The CA key
+passphrase stays only in the issuer environment and must be different from the
+bundle password. Do not stage, commit, paste, or print private keys or
+passphrases. `MehrakBot/certificates/` and `*_key.pem` are already ignored by
+git, but that is not a custody control. If the PKCS#12 files are
+password-protected, set the same `MTLS_CERTIFICATE_PASSWORD` for Compose (or
+`Mtls:CertificatePassword` for AppHost). Never put a real password in a tracked
+file or in a terminal transcript.
+
+For Compose and Aspire, install only `ca.pem`, `bot.p12`, `dashboard.p12`,
+`application.p12`, and `image-processor.p12` in the ignored
+`MehrakBot/certificates/mtls/` directory, relative to the repository root.
+Compose uses those paths as the sources for its `/run/secrets/` mounts.
+Aspire reads from the same directory by default and can override it with
+`Mtls:Directory`. Do not copy the issuer key or raw workload PEM keys.
+
+## Configuration
+
+Common keys:
+
+| Key | Meaning |
+|-----|---------|
+| `Mtls:CertificatePath` | PKCS#12 leaf path (`.p12`) |
+| `Mtls:CaCertificatePath` | Private CA certificate (PEM) |
+| `Mtls:CertificatePassword` | Optional PKCS#12 password |
+
+Server-only keys (Application and ImageProcessor):
+
+| Key | Meaning |
+|-----|---------|
+| `Mtls:Server:ListenPort` | mTLS HTTP/2 port |
+| `Mtls:Server:HealthPort` | Loopback HTTP/1.1 health port; must differ from the mTLS port |
+
+Connection strings must be absolute `https://` URIs:
+
+- Bot and Dashboard: `ConnectionStrings:application=https://application:12000`
+- Dashboard and Application: `ConnectionStrings:image-processor=https://image-processor:13000`
+
+`Docker Compose` (`docker-compose.yml`) and AppHost pass these settings from
+secrets/local files. `MutualTlsIdentity.Load` validates that the local leaf has
+its private key, an ML-DSA-87 key, non-CA basic constraints, a chain to the
+configured CA, and the EKUs the service requires: `clientAuth` for Bot and
+Dashboard, `serverAuth` for ImageProcessor, and both for Application. This check
+runs during host construction, before any listener binds. No role value is
+configured. Do not add `Kestrel:Endpoints` for these services, and do not
+configure a process-wide TLS policy.
+
+## Revocation and compromise
+
+Certificate revocation is not checked during the handshake. The private CA
+publishes no CRL or OCSP endpoint, so the client and listener disable revocation
+lookup rather than silently fetching nothing. A leaf cannot be revoked by
+reference; trust is replaced by replacing certificates.
+
+If a workload leaf or the CA private key is compromised:
+
+- Generate a new root and all four leaves. The current design trusts exactly one
+  root, so there is no trust-bundle overlap period: the old root must be removed
+  from every service in the same maintenance window.
+- Recreate every mesh service so no process keeps the old root, the old leaf, or
+  an established TLS 1.3 connection. Existing connections are not re-validated
+  when certificate files change, so terminate them by restarting the services.
+- Audit what the compromised identity could reach before and during the
+  replacement window.
+
+## Compatibility
+
+- Runtime: Linux with OpenSSL 3.5+ and a .NET runtime that supports ML-DSA-87.
+  The listeners and clients require TLS 1.3. Each service requires ML-DSA-87
+  for its locally loaded workload certificate and CA certificate. The peer
+  validation does not separately pin a public-key algorithm; issue only
+  ML-DSA-87 workload certificates from the dedicated CA.
+- Stock OpenSSL offers `X25519MLKEM768` first and the listeners negotiate it by
+  default. Classical groups remain available as a fallback for clients that do
+  not offer the hybrid. A successful RPC alone does not prove the negotiated
+  group; use the Linux fixture or `openssl s_client -brief`.
+- `ImageProcessor` is a server only. `Application` is both a client (to
+  ImageProcessor) and a server (for Bot and Dashboard).
+
+## Coordinated rollout and rollback
+
+This is an all-or-nothing protocol change: an old plaintext client cannot talk to
+a new mTLS listener, and a new client cannot talk to an old plaintext listener.
+A mixed old/new service set fails closed, so every mesh service must run the
+same mTLS-capable image set.
+
+1. Issue the workload certificates separately from the deployment checkout
+   and keep the encrypted CA private key offline. Before recreating services,
+   install `ca.pem`, `bot.p12`, `dashboard.p12`, `application.p12`, and
+   `image-processor.p12` in `./MehrakBot/certificates/mtls/` relative to the
+   directory containing `docker-compose.yml`. These are the five source files
+   for Compose secrets. Set the PKCS#12 password in the deployment secret store.
+2. Update the existing `.env.local` (copy `.env.template` for a new host). The
+   connection strings must switch from plaintext to HTTPS and the mesh password
+   must match the PKCS#12 files:
+
+   ```diff
+   -APPLICATION_CONNECTION_STRING=http://application:12000
+   -IMAGE_PROCESSOR_CONNECTION_STRING=http://image-processor:13000
+   +APPLICATION_CONNECTION_STRING=https://application:12000
+   +IMAGE_PROCESSOR_CONNECTION_STRING=https://image-processor:13000
+   +MTLS_CERTIFICATE_PASSWORD=<PKCS#12 password, or empty for passwordless files>
+   ```
+
+   Set `VERSION` (or all four image tags) to the same mTLS-capable release and
+   run `docker compose --env-file .env.local pull` before recreating, so an old
+   plaintext image cannot be pulled into the new set at rollout time.
+3. Schedule a maintenance window and recreate the servers first
+   (`application`, `image-processor`), then the clients (`bot`, `dashboard`).
+   For Compose with the normal environment file:
+   `docker compose --env-file .env.local up -d --force-recreate application image-processor bot dashboard`
+4. Verify `http://127.0.0.1:12001/health/ready` and
+   `http://127.0.0.1:13001/health/ready` inside the containers, then verify one
+   Bot and one Dashboard gRPC call.
+
+Rollback is the reverse coordinated change: restore the previous Compose
+manifest (or a tested equivalent), the previous image tags, the previous image
+environment, health checks, and port bindings together, and recreate every
+service so old and new listeners are never mixed. Continuing to run the new
+manifest with old images is not a rollback: the new manifest's mTLS-only port
+bindings, health checks, certificate mounts, and HTTPS connection strings are
+incompatible with pre-mTLS images. Keep the previous manifest under version control or a
+tested deployment artifact so it can be restored exactly in the same maintenance
+window.
+
+If the previous release used plaintext gRPC, rollback reintroduces a plaintext
+listener and therefore needs explicit security approval; do not treat it as a
+routine configuration change. With that approval, restore the previous manifest
+and set the connection strings back to `http://...`, then redeploy the previous
+images in the same window. Certificates may remain on disk. There is no
+mixed-mode or dual-listener fallback, and CA rotation has no trust-bundle
+overlap, so rotate the CA and all four leaves in the same window and terminate
+existing connections.
+
+## Validation
+
+The Linux fixture generates a fresh temporary ML-DSA-87 PKI, starts the real
+Kestrel helper for both servers, exercises the four deployed client/server
+pairs, and accepts both an arbitrary CA-issued client certificate and a
+cross-role client certificate. It also checks plaintext, TLS 1.2, missing
+certificate, untrusted CA, and wrong-hostname rejection, and proves that
+same-CA peers without an EKU extension are rejected in both directions: a
+server-only or no-EKU client leaf cannot call a listener, and a no-EKU server
+leaf cannot satisfy a client. It observes the negotiated group with
+`openssl s_client` and with a ServerHello wire observer, and proves that
+configured extra Kestrel endpoints and `ASPNETCORE_PREFERHOSTINGURLS` cannot
+displace the mTLS listeners. `Mehrak.AppHost.Tests` also builds the AppHost model
+and asserts that Application and ImageProcessor project only their unproxied
+loopback health endpoints, never the mTLS ports as inferred plaintext endpoints.
+
+```bash
+docker run --rm -v "$PWD:/src" -w /src/MehrakBot \
+  mcr.microsoft.com/dotnet/sdk:11.0-resolute \
+  dotnet test Services/Mehrak.ServiceDefaults.Tests/Mehrak.ServiceDefaults.Tests.csproj \
+    --configuration Release
+```
+
+Local runs skip the fixture when Linux, OpenSSL 3.5+, or ML-DSA-87 support is
+unavailable. CI runs it in the same `sdk:11.0-resolute` image with
+`MEHRAK_MTLS_FIXTURE_STRICT=true`, which turns those unmet prerequisites into
+failures instead of skips.

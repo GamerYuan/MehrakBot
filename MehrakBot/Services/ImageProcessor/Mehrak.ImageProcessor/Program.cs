@@ -9,6 +9,11 @@ public class Program
 
         builder.AddServiceDefaults();
 
+        var mtls = MutualTlsIdentity.Load(builder.Configuration, MutualTlsUsage.Server);
+        var mtlsServer = MutualTlsServerOptions.Load(builder.Configuration);
+        builder.Services.AddSingleton(mtls);
+        builder.WebHost.UseMutualTlsServer(mtls, mtlsServer);
+
         if (builder.Environment.IsDevelopment())
         {
             Console.WriteLine("Development environment detected");
@@ -33,6 +38,7 @@ public class Program
 
         var app = builder.Build();
 
+        app.UseMutualTlsHealthIsolation(mtlsServer);
         app.MapDefaultEndpoints();
 
         // Eagerly load the NSFW classifier model at startup

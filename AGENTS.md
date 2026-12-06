@@ -34,6 +34,7 @@ dotnet test --filter "FullyQualifiedName~GenshinCharacter"
   git lfs pull
   ```
 - **Local configuration** — create `.env.local` from `.env.template` for Compose, place the ImageSharp license at `MehrakBot/sixlabors.lic`, and ensure the ignored `seaweed-s3/s3.json` exists before running Aspire.
+- **mTLS certificates** — issue the ML-DSA-87 workload certificates separately from the deployment checkout. Keep the encrypted CA private key offline. Before starting Compose or Aspire, install only `ca.pem` and the four protected `.p12` bundles in `MehrakBot/certificates/mtls/` (Aspire can override the path with `Mtls:Directory`). See [docs/mtls.md](docs/mtls.md).
 - **Local dev with Aspire** — from the repo root, launch all services and infrastructure:
   ```
   aspire run
@@ -70,14 +71,14 @@ MehrakBot/
 ## Request Flow
 
 ```
-Discord User -> Bot Module -> CommandExecutorService -> gRPC -> GrpcApplicationService
+Discord User -> Bot Module -> CommandExecutorService -> gRPC (mTLS) -> GrpcApplicationService
   -> CommandDispatcher (bounded channel, concurrency-limited) -> keyed IApplicationService
   -> optional ICardService -> attachment storage -> CommandResult -> Bot -> Discord
 ```
 
 ## Architecture Gotchas
 
-**Multi-process system.** Bot and Dashboard are gRPC **clients**; Application and ImageProcessor are gRPC **servers** (Application = core logic/cards, ImageProcessor = ML image processing via ONNX+OpenCV). MigrationService runs EF Core migrations. Run the AppHost to start everything; for end-to-end testing all client+server services must be up.
+**Multi-process system.** Bot, Dashboard, and Application are gRPC **clients**; Application and ImageProcessor are gRPC **servers** (Application = core logic/cards, ImageProcessor = ML image processing via ONNX+OpenCV). MigrationService runs EF Core migrations. Run the AppHost to start everything; for end-to-end testing all client+server services must be up. Service-to-service gRPC uses mutual TLS 1.3 over HTTP/2 with ML-DSA-87 workload certificates signed by one dedicated private CA. Each service loads its own leaf and key at startup (private key, ML-DSA-87, non-CA basic constraints, the clientAuth/serverAuth EKUs that service requires, and a chain to that CA are validated before listeners bind). A server accepts any leaf that explicitly carries clientAuth and chains to the CA, and a client accepts any leaf that explicitly carries serverAuth and chains to the CA with native hostname verification, so the intended Bot→Application, Dashboard→Application, Application→ImageProcessor, and Dashboard→ImageProcessor traffic is a deployment convention, not a code-enforced role policy. Application and ImageProcessor bind one mTLS HTTP/2 port (12000/13000) plus a loopback-only plaintext HTTP/1.1 health port (12001/13001); there is no plaintext gRPC or UDS path. `builder.WebHost.UseMutualTlsServer(...)` disables Kestrel's `PreferHostingUrls` and `MutualTlsIdentity.ConfigureServer` clears Kestrel's configuration endpoint loader, so `Kestrel:Endpoints`, `ASPNETCORE_URLS`, `HTTP_PORTS`, and `ASPNETCORE_PREFERHOSTINGURLS` cannot add or displace listeners. Dashboard's public HTTPS ingress/auth, Discord, HoYoLAB, OTLP, and SeaweedFS paths are outside this mesh. See [mTLS](docs/mtls.md).
 
 **Command dispatch is keyed DI.** Every command needs:
 

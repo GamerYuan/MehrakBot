@@ -1,4 +1,6 @@
-﻿using Aspire.Hosting;
+﻿using System.Globalization;
+using Aspire.Hosting;
+using Aspire.Hosting.ApplicationModel;
 
 public static class AppHostProgram
 {
@@ -20,6 +22,31 @@ public static class AppHostProgram
         var clickhousePassword = builder.AddParameter("clickhouse-password", secret: true);
         var dashboardAdminDiscordId = builder.AddParameter("dashboard-admin-discord-id");
         var dashboardOrigin = builder.AddParameter("dashboard-origin");
+
+        var mtlsDirectory = builder.Configuration["Mtls:Directory"]
+            ?? Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", "certificates", "mtls"));
+        var mtlsPassword = builder.Configuration["Mtls:CertificatePassword"];
+
+        void AddMtls(
+            IResourceBuilder<ProjectResource> resource,
+            string certificateName,
+            int? listenPort = null,
+            int? healthPort = null)
+        {
+            resource
+                .WithEnvironment("Mtls__CertificatePath", Path.Combine(mtlsDirectory, $"{certificateName}.p12"))
+                .WithEnvironment("Mtls__CaCertificatePath", Path.Combine(mtlsDirectory, "ca.pem"));
+
+            if (!string.IsNullOrEmpty(mtlsPassword))
+                resource.WithEnvironment("Mtls__CertificatePassword", mtlsPassword);
+
+            if (listenPort is null)
+                return;
+
+            resource
+                .WithEnvironment("Mtls__Server__ListenPort", listenPort.Value.ToString(CultureInfo.InvariantCulture))
+                .WithEnvironment("Mtls__Server__HealthPort", healthPort!.Value.ToString(CultureInfo.InvariantCulture));
+        }
 
         // --- Infrastructure ---
 
@@ -82,42 +109,44 @@ public static class AppHostProgram
             .WaitFor(redis);
 
         var imageProcessor = builder.AddProject<Projects.Mehrak_ImageProcessor>("image-processor", launchProfileName: "Mehrak.ImageProcessor")
-            .WithHttpEndpoint()
+            .WithHttpEndpoint(port: 13001, targetPort: 13001, name: "health", isProxied: false)
             .WaitFor(seaweedS3);
+        AddMtls(imageProcessor, "image-processor", listenPort: 13000, healthPort: 13001);
 
         var application = builder.AddProject<Projects.Mehrak_Application>("application", launchProfileName: "Mehrak.Application")
-            .WithHttpEndpoint()
+            .WithHttpEndpoint(port: 12001, targetPort: 12001, name: "health", isProxied: false)
             .WithReference(mehrakdb)
             .WithReference(redis)
-            .WithReference(imageProcessor)
             .WithEnvironment("Storage__ServiceURL", "http://localhost:8333")
             .WithEnvironment("Storage__SecretKey", seaweedSecretKey)
+            .WithEnvironment("ConnectionStrings__image-processor", "https://localhost:13000")
             .WaitFor(mehrakdb)
             .WaitFor(redis)
             .WaitFor(seaweedS3)
+            .WaitFor(imageProcessor)
             .WaitForCompletion(migrationService);
+        AddMtls(application, "application", listenPort: 12000, healthPort: 12001);
 
         var bot = builder.AddProject<Projects.Mehrak_Bot>("bot")
             .WithReference(mehrakdb)
             .WithReference(redis)
-            .WithReference(application)
             .WithEnvironment("Discord__Token", discordToken)
             .WithEnvironment("Storage__ServiceURL", "http://localhost:8333")
             .WithEnvironment("Storage__SecretKey", seaweedSecretKey)
             .WithEnvironment("ClickHouse__Host", "localhost")
             .WithEnvironment("ClickHouse__Username", clickhouseUser)
             .WithEnvironment("ClickHouse__Password", clickhousePassword)
+            .WithEnvironment("ConnectionStrings__application", "https://localhost:12000")
             .WaitFor(mehrakdb)
             .WaitFor(redis)
             .WaitFor(application)
             .WaitForCompletion(migrationService);
+        AddMtls(bot, "bot");
 
         var dashboard = builder.AddProject<Projects.Mehrak_Dashboard>("dashboard", launchProfileName: "Mehrak.Dashboard")
             .WithHttpEndpoint(port: 5000, targetPort: 5000, isProxied: false)
             .WithReference(mehrakdb)
             .WithReference(redis)
-            .WithReference(application)
-            .WithReference(imageProcessor)
             .WithEnvironment("Storage__ServiceURL", "http://localhost:8333")
             .WithEnvironment("Storage__SecretKey", seaweedSecretKey)
             .WithEnvironment("AssetCleanup__BackupBucket", "mehrak-asset-backups")
@@ -125,10 +154,14 @@ public static class AppHostProgram
             .WithEnvironment("SeaweedFiler__BaseUrl", "http://localhost:8888")
             .WithEnvironment("Dashboard__AdminDiscordId", dashboardAdminDiscordId)
             .WithEnvironment("Dashboard__Origin", dashboardOrigin)
+            .WithEnvironment("ConnectionStrings__application", "https://localhost:12000")
+            .WithEnvironment("ConnectionStrings__image-processor", "https://localhost:13000")
             .WaitFor(mehrakdb)
             .WaitFor(redis)
             .WaitFor(application)
+            .WaitFor(imageProcessor)
             .WaitForCompletion(migrationService);
+        AddMtls(dashboard, "dashboard");
 
         return builder;
     }
