@@ -52,8 +52,17 @@ internal sealed class MutualTlsTestServer : IAsyncDisposable
 
     public Uri HealthAddress => new($"http://127.0.0.1:{HealthPort}");
 
-    public static async Task<MutualTlsTestServer> StartAsync(
+    public static Task<MutualTlsTestServer> StartAsync(
         TestLeaf leaf,
+        IReadOnlyDictionary<string, string?>? extraSettings = null,
+        string? serverUrls = null) =>
+        StartAsync(leaf.Pkcs12Path, MutualTlsTestEnvironment.Pki.RootCa.CertificatePath,
+            leaf.Password, extraSettings, serverUrls);
+
+    public static async Task<MutualTlsTestServer> StartAsync(
+        string certificatePath,
+        string caCertificatePath,
+        string? password = null,
         IReadOnlyDictionary<string, string?>? extraSettings = null,
         string? serverUrls = null)
     {
@@ -62,8 +71,9 @@ internal sealed class MutualTlsTestServer : IAsyncDisposable
 
         var settings = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
-            ["Mtls:CertificatePath"] = leaf.Pkcs12Path,
-            ["Mtls:CaCertificatePath"] = MutualTlsTestEnvironment.Pki.RootCa.CertificatePath,
+            ["Mtls:CertificatePath"] = certificatePath,
+            ["Mtls:CaCertificatePath"] = caCertificatePath,
+            ["Mtls:CertificatePassword"] = password,
             ["Mtls:Server:ListenPort"] = listenPort.ToString(),
             ["Mtls:Server:HealthPort"] = healthPort.ToString()
         };

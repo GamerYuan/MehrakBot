@@ -34,8 +34,8 @@ dotnet test --filter "FullyQualifiedName~GenshinCharacter"
   git lfs pull
   ```
 - **Local configuration** — create `.env.local` from `.env.template` for Compose, place the ImageSharp license at `MehrakBot/sixlabors.lic`, and ensure the ignored `seaweed-s3/s3.json` exists before running Aspire.
-- **mTLS certificates** — issue the ML-DSA-87 workload certificates separately from the deployment checkout. Keep the encrypted CA private key offline. Before starting Compose or Aspire, install only `ca.pem` and the four protected `.p12` bundles in `MehrakBot/certificates/mtls/` (Aspire can override the path with `Mtls:Directory`). See [docs/mtls.md](docs/mtls.md).
-- **Local dev with Aspire** — from the repo root, launch all services and infrastructure:
+- **mTLS certificates** — issue the ML-DSA-87 workload certificates separately from the deployment checkout. Keep the encrypted CA private key offline. For Aspire and opt-in local tests, put the development `ca.pem` and four protected `.p12` bundles in the repository-root `certificates/` directory. For production Compose, install the production bundles in `MehrakBot/certificates/mtls/`. See [docs/mtls.md](docs/mtls.md) for password and worktree setup.
+- **Local dev with Aspire** — run on Linux (WSL 2 on a Windows host) with OpenSSL 3.5+ and Docker accessible to the Linux Aspire process. From the repo root, launch all services and infrastructure:
   ```
   aspire run
   ```

@@ -23,8 +23,8 @@ public static class AppHostProgram
         var dashboardAdminDiscordId = builder.AddParameter("dashboard-admin-discord-id");
         var dashboardOrigin = builder.AddParameter("dashboard-origin");
 
-        var mtlsDirectory = builder.Configuration["Mtls:Directory"]
-            ?? Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", "certificates", "mtls"));
+        var repositoryRoot = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", ".."));
+        var mtlsDirectory = Path.GetFullPath(builder.Configuration["Mtls:Directory"] ?? "certificates", repositoryRoot);
         var mtlsPassword = builder.Configuration["Mtls:CertificatePassword"];
 
         void AddMtls(

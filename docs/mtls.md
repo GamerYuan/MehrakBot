@@ -192,12 +192,50 @@ password-protected, set the same `MTLS_CERTIFICATE_PASSWORD` for Compose (or
 `Mtls:CertificatePassword` for AppHost). Never put a real password in a tracked
 file or in a terminal transcript.
 
-For Compose and Aspire, install only `ca.pem`, `bot.p12`, `dashboard.p12`,
+For production Compose, install only `ca.pem`, `bot.p12`, `dashboard.p12`,
 `application.p12`, and `image-processor.p12` in the ignored
 `MehrakBot/certificates/mtls/` directory, relative to the repository root.
 Compose uses those paths as the sources for its `/run/secrets/` mounts.
-Aspire reads from the same directory by default and can override it with
-`Mtls:Directory`. Do not copy the issuer key or raw workload PEM keys.
+
+### Local Aspire and worktrees
+
+Run Aspire and its .NET project processes on Linux with the repo's .NET 11 SDK
+and OpenSSL 3.5 or newer. On Windows, run Aspire **inside WSL 2** with a Linux
+.NET SDK and Docker available from that distro. Running Docker Desktop in Linux
+container mode does not move Aspire's project processes off Windows.
+
+A native Windows run can bind both listeners and report healthy while gRPC
+fails with `Received an unexpected EOF or 0 bytes from the transport stream`.
+Windows Schannel cannot use the ephemeral PKCS#12 private keys loaded by this
+configuration. The readiness endpoints are plaintext and do not test TLS.
+Reissuing the same certificates or importing the CA into Windows trust does
+not resolve this failure; use the Linux runtime with the existing bundle.
+
+Put the same five files **issued by the development CA** in `./certificates/`
+at the repository root. Aspire looks there by default. If you set
+`Mtls:Directory`, an absolute path is used as-is and a relative path is
+resolved against the repository root. Supply the bundle password via AppHost
+configuration (`Mtls:CertificatePassword`, e.g. `Mtls__CertificatePassword`
+in the launching process). Use `localhost` in each development server's DNS
+SANs, as Aspire uses that hostname for both mTLS destinations.
+
+To have Paseo copy the files into **new** worktrees, add these lines to the
+ignored `.worktreeinclude` in the primary checkout:
+
+```gitignore
+/certificates/ca.pem
+/certificates/bot.p12
+/certificates/dashboard.p12
+/certificates/application.p12
+/certificates/image-processor.p12
+```
+
+Paseo only copies files Git ignores. If the primary checkout is on an older
+branch without `/certificates/` in `.gitignore`, add `/certificates/` to the
+shared Git `info/exclude` locally. For existing worktrees, copy the five files
+once or point `Mtls:Directory` to an absolute development bundle directory.
+Do not copy production bundles, issuer keys, raw leaf keys, or password files
+into the checkout or worktrees.
 
 ## Configuration
 
@@ -344,3 +382,26 @@ Local runs skip the fixture when Linux, OpenSSL 3.5+, or ML-DSA-87 support is
 unavailable. CI runs it in the same `sdk:11.0-resolute` image with
 `MEHRAK_MTLS_FIXTURE_STRICT=true`, which turns those unmet prerequisites into
 failures instead of skips.
+
+### Opt-in tests with externally issued certificates
+
+`IssuedWorkloadCertificateTests` exercises all four caller/server pairs over
+real loopback HTTP/2 using the development certificates and the same TLS 1.3
+configuration as the application. It uses the `localhost` SAN and starts
+isolated Kestrel listeners; a running Aspire instance is not required. These
+NUnit tests are explicit and are not run by the normal suite or CI.
+
+On Linux with .NET 11 and OpenSSL 3.5+, run from `MehrakBot/`:
+
+```bash
+# Set only when overriding the repository-root certificates/ directory.
+# export MEHRAK_MTLS_BUNDLE_DIR=/path/to/dev-bundles
+# For password-protected bundles; keep the password file outside the checkout.
+export MEHRAK_MTLS_BUNDLE_PASSWORD_FILE=/path/to/dev-bundle.pass
+
+dotnet test Services/Mehrak.ServiceDefaults.Tests/Mehrak.ServiceDefaults.Tests.csproj \
+  --filter 'FullyQualifiedName~IssuedWorkloadCertificateTests'
+```
+
+Omit `MEHRAK_MTLS_BUNDLE_PASSWORD_FILE` if the launching process already has
+`Mtls__CertificatePassword` set or the development bundles are passwordless.
