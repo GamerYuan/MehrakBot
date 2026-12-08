@@ -134,7 +134,7 @@ The frontend talks to Dashboard REST endpoints for a **subset** of bot functiona
 
 ## CI & Deploy
 
-- **CI** (`validation.yml`): runs on `ubuntu-24.04` with the SDK selected by `MehrakBot/global.json`; does `dotnet restore` → `dotnet build --configuration Release` → `dotnet test`
+- **CI** (`validation.yml`): runs on `ubuntu-26.04` with the SDK selected by `MehrakBot/global.json`. Runs `dotnet restore` → `dotnet build --configuration Release` → `dotnet test`, plus a strict mTLS fixture job using the runner's OpenSSL.
 - **Release image builds** (`build.yml`): triggered by `v*` tags; builds and pushes Application, Bot, Dashboard, ImageProcessor, and MigrationService images to GHCR
 - **GitHub releases** (`release.yml`): triggered by `v*` tags; archives `MehrakBot/Assets` and creates the release
 - ImageProcessor's Dockerfile uses a custom build image with OpenCV/OpenCvSharp preinstalled (`ghcr.io/gameryuan/mehrakbot/mehrak-app-base`). Application uses the stock .NET SDK image.

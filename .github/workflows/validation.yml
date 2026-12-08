@@ -14,7 +14,7 @@ on:
 jobs:
   build-and-test:
     name: Build & Test
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout code
@@ -78,9 +78,7 @@ jobs:
 
   mtls-linux:
     name: mTLS Linux (ML-DSA-87)
-    runs-on: ubuntu-24.04
-    container:
-      image: mcr.microsoft.com/dotnet/sdk:11.0-resolute
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout code
@@ -89,6 +87,11 @@ jobs:
           fetch-depth: 1
           submodules: false
           persist-credentials: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: MehrakBot/global.json
 
       - name: Run mTLS Linux fixture
         working-directory: ./MehrakBot

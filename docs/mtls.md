@@ -379,9 +379,9 @@ docker run --rm -v "$PWD:/src" -w /src/MehrakBot \
 ```
 
 Local runs skip the fixture when Linux, OpenSSL 3.5+, or ML-DSA-87 support is
-unavailable. CI runs it in the same `sdk:11.0-resolute` image with
-`MEHRAK_MTLS_FIXTURE_STRICT=true`, which turns those unmet prerequisites into
-failures instead of skips.
+unavailable. The dedicated CI job runs directly on the `ubuntu-26.04` runner
+with stock OpenSSL and `MEHRAK_MTLS_FIXTURE_STRICT=true`, which turns unmet
+prerequisites into failures instead of skips.
 
 ### Opt-in tests with externally issued certificates
 
