@@ -24,7 +24,8 @@ public static class AppHostProgram
         var dashboardOrigin = builder.AddParameter("dashboard-origin");
 
         var repositoryRoot = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", ".."));
-        var mtlsDirectory = Path.GetFullPath(builder.Configuration["Mtls:Directory"] ?? "certificates", repositoryRoot);
+        var mtlsDirectory = Path.GetFullPath(
+            builder.Configuration["Mtls:Directory"] ?? "MehrakBot/certificates/mtls", repositoryRoot);
         var mtlsPassword = builder.Configuration["Mtls:CertificatePassword"];
 
         void AddMtls(
@@ -88,7 +89,7 @@ public static class AppHostProgram
             .WithArgs("s3", "-filer=seaweed-filer:8888", "-ip.bind=0.0.0.0", "-port=8333", "-config=/etc/seaweedfs/s3.json")
             .WithEndpoint(port: 8333, targetPort: 8333, name: "s3", isProxied: false)
             .WithLifetime(ContainerLifetime.Session)
-            .WithBindMount("../../seaweed-s3/s3.json", "/etc/seaweedfs/s3.json")
+            .WithBindMount(Path.Combine(repositoryRoot, "seaweed-s3", "s3.json"), "/etc/seaweedfs/s3.json", isReadOnly: true)
             .WaitFor(seaweedFiler);
 
         // ClickHouse

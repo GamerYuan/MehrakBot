@@ -81,6 +81,26 @@ public sealed class MutualTlsSocketTests
     }
 
     [Test]
+    public async Task EachPeerPresentsItsOwnIntermediateToARootPinnedPeer()
+    {
+        var pki = MutualTlsTestEnvironment.Pki;
+        var serverIssuer = pki.CreateIntermediate(pki.RootCa, "server-issuer");
+        var clientIssuer = pki.CreateIntermediate(pki.RootCa, "client-issuer");
+        var serverLeaf = pki.GetLeaf(serverIssuer, ApplicationLeaf);
+        var clientLeaf = pki.AddChainToBundle(pki.GetLeaf(clientIssuer, "bot"), clientIssuer.CertificatePath);
+        var serverCaPem = pki.CombineCaCertificates("server-ca-bundle", serverIssuer, pki.RootCa);
+        await using var server = await MutualTlsTestServer.StartAsync(
+            serverLeaf.Pkcs12Path, serverCaPem, serverLeaf.Password);
+        using var client = LoadIdentity(clientLeaf);
+        using var handler = client.CreateClientHandler(server.HttpsAddress);
+        using var http = CreateHttpClient(handler, server.HttpsAddress);
+
+        using var response = await http.GetAsync("/");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(response.Version, Is.EqualTo(HttpVersion.Version20));
+    }
+
+    [Test]
     public async Task ArbitraryCaIssuedClientCertificateWithoutRoleNameIsAccepted()
     {
         using var client = LoadIdentity(m_ArbitraryClient);

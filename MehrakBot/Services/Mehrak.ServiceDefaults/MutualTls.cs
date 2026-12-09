@@ -77,13 +77,15 @@ public sealed class MutualTlsIdentity : IDisposable
     private const string ServerAuthOid = "1.3.6.1.5.5.7.3.1";
     private const string MlDsa87Oid = "2.16.840.1.101.3.4.3.19";
 
-    private readonly X509Certificate2 m_Certificate;
+    private readonly SslStreamCertificateContext m_CertificateContext;
     private readonly X509Certificate2 m_CaCertificate;
     private int m_Disposed;
 
-    private MutualTlsIdentity(X509Certificate2 certificate, X509Certificate2 caCertificate)
+    private X509Certificate2 Certificate => m_CertificateContext.TargetCertificate;
+
+    private MutualTlsIdentity(SslStreamCertificateContext certificateContext, X509Certificate2 caCertificate)
     {
-        m_Certificate = certificate;
+        m_CertificateContext = certificateContext;
         m_CaCertificate = caCertificate;
     }
 
@@ -100,19 +102,52 @@ public sealed class MutualTlsIdentity : IDisposable
             Require(configuration["Mtls:CaCertificatePath"], "Mtls:CaCertificatePath"));
         var password = configuration["Mtls:CertificatePassword"];
 
-        var certificate = LoadCertificate(certificatePath, password);
-        X509Certificate2? caCertificate = null;
+        var bundle = LoadCertificateBundle(certificatePath, password);
+        var caBundle = new X509Certificate2Collection();
+        MutualTlsIdentity? identity = null;
         try
         {
-            caCertificate = LoadCaCertificate(caCertificatePath);
-            ValidateIdentity(certificate, caCertificate, requiredUsages);
-            return new MutualTlsIdentity(certificate, caCertificate);
+            var workloadCertificates = bundle.Where(cert => cert.HasPrivateKey).ToArray();
+            if (workloadCertificates.Length != 1)
+                throw new InvalidOperationException("The mTLS workload bundle must contain exactly one certificate with a private key.");
+
+            LoadCaBundle(caCertificatePath, caBundle);
+            var roots = caBundle.Where(IsSelfIssued).ToArray();
+            if (roots.Length != 1)
+                throw new InvalidOperationException("The mTLS CA PEM must contain exactly one self-issued root certificate.");
+
+            var certificate = workloadCertificates[0];
+            var root = roots[0];
+            ValidateIdentity(certificate, requiredUsages);
+            ValidateCaCertificate(root);
+
+            using var chain = new X509Chain { ChainPolicy = CreateChainPolicy(root) };
+            chain.ChainPolicy.ExtraStore.AddRange(bundle.Where(cert => !ReferenceEquals(cert, certificate)).ToArray());
+            chain.ChainPolicy.ExtraStore.AddRange(caBundle.Where(cert => !ReferenceEquals(cert, root)).ToArray());
+            ValidateWorkloadChain(chain, certificate);
+
+            // Only the validated chain goes on the wire. The root is the sole trust anchor,
+            // even when the workload bundle or CA PEM contains other certificates.
+            var intermediates = new X509Certificate2Collection(chain.ChainElements.Cast<X509ChainElement>()
+                .Skip(1).SkipLast(1).Select(element => element.Certificate).ToArray());
+            var trust = SslCertificateTrust.CreateForX509Collection(new X509Certificate2Collection(root),
+                sendTrustInHandshake: false);
+            var context = SslStreamCertificateContext.Create(certificate, intermediates, offline: true, trust: trust);
+            identity = new MutualTlsIdentity(context, root);
+            return identity;
         }
-        catch
+        finally
         {
-            certificate.Dispose();
-            caCertificate?.Dispose();
-            throw;
+            foreach (var certificate in bundle)
+            {
+                if (!ReferenceEquals(certificate, identity?.Certificate))
+                    certificate.Dispose();
+            }
+            foreach (var certificate in caBundle)
+            {
+                if (!ReferenceEquals(certificate, identity?.m_CaCertificate))
+                    certificate.Dispose();
+            }
         }
     }
 
@@ -141,7 +176,7 @@ public sealed class MutualTlsIdentity : IDisposable
     {
         ArgumentNullException.ThrowIfNull(kestrel);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref m_Disposed) != 0, this);
-        RequireEnhancedKeyUsage(m_Certificate, ServerAuthOid, "serverAuth");
+        RequireEnhancedKeyUsage(Certificate, ServerAuthOid, "serverAuth");
 
         // Kestrel binds configuration-defined endpoints in addition to code-backed
         // listeners. Drop the loader so an ambient Kestrel:Endpoints section cannot
@@ -151,25 +186,22 @@ public sealed class MutualTlsIdentity : IDisposable
         kestrel.Listen(IPAddress.Any, server.ListenPort, listen =>
         {
             listen.Protocols = HttpProtocols.Http2;
-            listen.UseHttps(https =>
+            listen.UseHttps(new TlsHandshakeCallbackOptions
             {
-                https.ServerCertificate = m_Certificate;
-                https.ClientCertificateMode = ClientCertificateMode.RequireCertificate;
-                https.SslProtocols = SslProtocols.Tls13;
-                https.CheckCertificateRevocation = false;
-
-                // Validate the peer chain with the platform validator against the
-                // dedicated CA instead of a process-wide trust store. The chain policy
-                // requires clientAuth, and the callback additionally requires the
-                // extension to be present: X509ChainPolicy.ApplicationPolicy alone
-                // treats a certificate with no EKU extension as valid for every purpose.
-                https.OnAuthenticate = (_, sslOptions) =>
+                // Supply the offline certificate context rather than having Kestrel rebuild
+                // the server chain from the leaf. Require an explicit clientAuth EKU in
+                // addition to the platform chain validation (which allows absent EKUs).
+                OnConnection = _ => ValueTask.FromResult(new SslServerAuthenticationOptions
                 {
-                    sslOptions.ClientCertificateRequired = true;
-                    sslOptions.CertificateChainPolicy = CreateChainPolicy(ClientAuthOid);
-                };
-                https.ClientCertificateValidation = (certificate, _, errors) =>
-                    ValidatePeer(certificate, errors, ClientAuthOid);
+                    ServerCertificateContext = m_CertificateContext,
+                    ClientCertificateRequired = true,
+                    EnabledSslProtocols = SslProtocols.Tls13,
+                    ApplicationProtocols = [SslApplicationProtocol.Http2],
+                    CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                    CertificateChainPolicy = CreateChainPolicy(m_CaCertificate, ClientAuthOid),
+                    RemoteCertificateValidationCallback = (_, certificate, _, errors) =>
+                        ValidatePeer(certificate, errors, ClientAuthOid)
+                })
             });
         });
 
@@ -185,7 +217,7 @@ public sealed class MutualTlsIdentity : IDisposable
     {
         ArgumentNullException.ThrowIfNull(address);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref m_Disposed) != 0, this);
-        RequireEnhancedKeyUsage(m_Certificate, ClientAuthOid, "clientAuth");
+        RequireEnhancedKeyUsage(Certificate, ClientAuthOid, "clientAuth");
 
         return new SocketsHttpHandler
         {
@@ -200,10 +232,10 @@ public sealed class MutualTlsIdentity : IDisposable
                 EnabledSslProtocols = SslProtocols.Tls13,
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
                 ApplicationProtocols = [SslApplicationProtocol.Http2],
-                ClientCertificates = new X509CertificateCollection { m_Certificate },
+                ClientCertificateContext = m_CertificateContext,
                 // The platform still performs hostname matching against TargetHost;
                 // this policy replaces only the trust root and pins serverAuth.
-                CertificateChainPolicy = CreateChainPolicy(ServerAuthOid),
+                CertificateChainPolicy = CreateChainPolicy(m_CaCertificate, ServerAuthOid),
                 // ApplicationPolicy does not reject an absent EKU extension, so require
                 // serverAuth explicitly after the platform reports a clean chain and a
                 // matching host name.
@@ -218,11 +250,11 @@ public sealed class MutualTlsIdentity : IDisposable
         if (Interlocked.Exchange(ref m_Disposed, 1) != 0)
             return;
 
-        m_Certificate.Dispose();
+        Certificate.Dispose();
         m_CaCertificate.Dispose();
     }
 
-    private X509ChainPolicy CreateChainPolicy(string requiredEnhancedKeyUsage)
+    private static X509ChainPolicy CreateChainPolicy(X509Certificate2 root, string? requiredEnhancedKeyUsage = null)
     {
         var policy = new X509ChainPolicy
         {
@@ -231,19 +263,14 @@ public sealed class MutualTlsIdentity : IDisposable
             DisableCertificateDownloads = true,
             VerificationFlags = X509VerificationFlags.NoFlag
         };
-        policy.CustomTrustStore.Add(m_CaCertificate);
-        policy.ApplicationPolicy.Add(new Oid(requiredEnhancedKeyUsage));
+        policy.CustomTrustStore.Add(root);
+        if (requiredEnhancedKeyUsage is not null)
+            policy.ApplicationPolicy.Add(new Oid(requiredEnhancedKeyUsage));
         return policy;
     }
 
-    private static void ValidateIdentity(
-        X509Certificate2 certificate,
-        X509Certificate2 caCertificate,
-        MutualTlsUsage requiredUsages)
+    private static void ValidateIdentity(X509Certificate2 certificate, MutualTlsUsage requiredUsages)
     {
-        if (!certificate.HasPrivateKey)
-            throw new InvalidOperationException("The mTLS workload certificate must include its private key.");
-
         if (!IsMlDsa87(certificate))
             throw new InvalidOperationException("The mTLS workload certificate must use an ML-DSA-87 key.");
 
@@ -260,16 +287,10 @@ public sealed class MutualTlsIdentity : IDisposable
             RequireEnhancedKeyUsage(certificate, ClientAuthOid, "clientAuth");
         if ((requiredUsages & MutualTlsUsage.Server) != 0)
             RequireEnhancedKeyUsage(certificate, ServerAuthOid, "serverAuth");
+    }
 
-        ValidateCaCertificate(caCertificate);
-
-        using var chain = new X509Chain();
-        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-        chain.ChainPolicy.CustomTrustStore.Add(caCertificate);
-        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-        chain.ChainPolicy.DisableCertificateDownloads = true;
-        chain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
-
+    private static void ValidateWorkloadChain(X509Chain chain, X509Certificate2 certificate)
+    {
         if (chain.Build(certificate))
             return;
 
@@ -296,10 +317,10 @@ public sealed class MutualTlsIdentity : IDisposable
             .FirstOrDefault();
         if (keyUsage is not null && !keyUsage.KeyUsages.HasFlag(X509KeyUsageFlags.KeyCertSign))
             throw new InvalidOperationException("The configured private CA certificate cannot sign certificates.");
-
-        if (!caCertificate.SubjectName.RawData.AsSpan().SequenceEqual(caCertificate.IssuerName.RawData))
-            throw new InvalidOperationException("The configured private CA certificate must be a self-issued root.");
     }
+
+    private static bool IsSelfIssued(X509Certificate2 certificate) =>
+        certificate.SubjectName.RawData.AsSpan().SequenceEqual(certificate.IssuerName.RawData);
 
     private static bool ValidatePeer(
         X509Certificate? certificate,
@@ -319,14 +340,14 @@ public sealed class MutualTlsIdentity : IDisposable
                 $"The mTLS workload certificate does not include the {usageName} extended key usage.");
     }
 
-    private static X509Certificate2 LoadCertificate(string path, string? password)
+    private static X509Certificate2Collection LoadCertificateBundle(string path, string? password)
     {
         if (!File.Exists(path))
             throw new FileNotFoundException($"mTLS workload certificate file was not found: {path}", path);
 
         try
         {
-            return X509CertificateLoader.LoadPkcs12FromFile(
+            return X509CertificateLoader.LoadPkcs12CollectionFromFile(
                 path,
                 string.IsNullOrEmpty(password) ? null : password,
                 X509KeyStorageFlags.EphemeralKeySet);
@@ -337,14 +358,14 @@ public sealed class MutualTlsIdentity : IDisposable
         }
     }
 
-    private static X509Certificate2 LoadCaCertificate(string path)
+    private static void LoadCaBundle(string path, X509Certificate2Collection certificates)
     {
         if (!File.Exists(path))
             throw new FileNotFoundException($"mTLS private CA certificate file was not found: {path}", path);
 
         try
         {
-            return X509Certificate2.CreateFromPem(File.ReadAllText(path));
+            certificates.ImportFromPemFile(path);
         }
         catch (CryptographicException ex)
         {

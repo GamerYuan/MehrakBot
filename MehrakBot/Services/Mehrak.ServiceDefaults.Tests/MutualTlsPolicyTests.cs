@@ -94,6 +94,32 @@ public sealed class MutualTlsPolicyTests
     }
 
     [Test]
+    public void IdentityRejectsMissingIntermediate()
+    {
+        var pki = MutualTlsTestEnvironment.Pki;
+        var issuer = pki.CreateIntermediate(pki.RootCa, "omitted-issuer");
+        var leaf = pki.GetLeaf(issuer, "bot");
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            MutualTlsIdentity.Load(IdentityConfiguration(leaf), MutualTlsUsage.Client));
+        Assert.That(ex!.Message, Does.Contain("does not chain"));
+    }
+
+    [Test]
+    public void BundledIssuersDoNotBecomeTrustAnchors()
+    {
+        var pki = MutualTlsTestEnvironment.Pki;
+        var foreignRoot = pki.CreateCa("foreign-bundle-root");
+        var foreignIssuer = pki.CreateIntermediate(foreignRoot, "foreign-bundle-issuer");
+        var chain = pki.CombineCaCertificates("foreign-bundle-chain", foreignIssuer, foreignRoot);
+        var leaf = pki.AddChainToBundle(pki.GetLeaf(foreignIssuer, "bot"), chain);
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            MutualTlsIdentity.Load(IdentityConfiguration(leaf), MutualTlsUsage.Client));
+        Assert.That(ex!.Message, Does.Contain("does not chain"));
+    }
+
+    [Test]
     public void IdentityRejectsServerOnlyCertificateForClientStartup()
     {
         var serverOnly = MutualTlsTestEnvironment.Pki.CreateLeaf(

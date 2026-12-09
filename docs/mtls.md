@@ -211,31 +211,33 @@ configuration. The readiness endpoints are plaintext and do not test TLS.
 Reissuing the same certificates or importing the CA into Windows trust does
 not resolve this failure; use the Linux runtime with the existing bundle.
 
-Put the same five files **issued by the development CA** in `./certificates/`
-at the repository root. Aspire looks there by default. If you set
-`Mtls:Directory`, an absolute path is used as-is and a relative path is
-resolved against the repository root. Supply the bundle password via AppHost
-configuration (`Mtls:CertificatePassword`, e.g. `Mtls__CertificatePassword`
-in the launching process). Use `localhost` in each development server's DNS
-SANs, as Aspire uses that hostname for both mTLS destinations.
+Put the same five files **issued by the development CA** in
+`MehrakBot/certificates/mtls/`. Aspire and the opt-in tests use the same
+default directory as Compose. Aspire resolves shared host inputs (the mTLS
+bundles and `seaweed-s3/s3.json` mount) against the repository root, regardless of
+the project processes' working directories. An absolute `Mtls:Directory`
+override is used as-is; a relative override is resolved against the repository
+root. Supply the bundle password via AppHost configuration (`Mtls:CertificatePassword`,
+e.g. `Mtls__CertificatePassword` in the launching process). Include `localhost`
+in each development server's DNS SANs for Aspire and the service names
+`application` and `image-processor` on their respective certificates for Compose.
 
-To have Paseo copy the files into **new** worktrees, add these lines to the
-ignored `.worktreeinclude` in the primary checkout:
+If the primary checkout contains only development bundles, Paseo can copy
+them into **new** worktrees. Replace any old `/certificates/` mTLS entries in
+the local `.worktreeinclude` with these exact ignored file paths:
 
 ```gitignore
-/certificates/ca.pem
-/certificates/bot.p12
-/certificates/dashboard.p12
-/certificates/application.p12
-/certificates/image-processor.p12
+/MehrakBot/certificates/mtls/ca.pem
+/MehrakBot/certificates/mtls/bot.p12
+/MehrakBot/certificates/mtls/dashboard.p12
+/MehrakBot/certificates/mtls/application.p12
+/MehrakBot/certificates/mtls/image-processor.p12
 ```
 
-Paseo only copies files Git ignores. If the primary checkout is on an older
-branch without `/certificates/` in `.gitignore`, add `/certificates/` to the
-shared Git `info/exclude` locally. For existing worktrees, copy the five files
-once or point `Mtls:Directory` to an absolute development bundle directory.
-Do not copy production bundles, issuer keys, raw leaf keys, or password files
-into the checkout or worktrees.
+For existing worktrees, copy the five development files once or set
+`Mtls:Directory` to an absolute development bundle directory. Do not copy
+production bundles, issuer keys, raw leaf keys, or password files into the
+checkout or worktrees.
 
 ## Configuration
 
@@ -243,8 +245,8 @@ Common keys:
 
 | Key | Meaning |
 |-----|---------|
-| `Mtls:CertificatePath` | PKCS#12 leaf path (`.p12`) |
-| `Mtls:CaCertificatePath` | Private CA certificate (PEM) |
+| `Mtls:CertificatePath` | PKCS#12 (`.p12`) with one workload leaf and its private key, plus optional issuing certificates |
+| `Mtls:CaCertificatePath` | PEM with exactly one private root certificate and optional intermediates |
 | `Mtls:CertificatePassword` | Optional PKCS#12 password |
 
 Server-only keys (Application and ImageProcessor):
@@ -268,14 +270,23 @@ runs during host construction, before any listener binds. No role value is
 configured. Do not add `Kestrel:Endpoints` for these services, and do not
 configure a process-wide TLS policy.
 
+For an offline root and online issuing CA, use the offline root's **public**
+certificate in `ca.pem`. Include the issuing certificate(s) in each workload
+PKCS#12 or append them to `ca.pem`. A PEM containing only the intermediate
+does not configure trust. The TLS client and server each present their
+validated intermediate chain. Only the configured root is trusted; no CA
+certificate carried in a PKCS#12 becomes a trust anchor. Use a dedicated
+mesh root: other issuers under the same root can also issue certificates
+accepted by the mesh if their chains and usage are valid.
+
 ## Revocation and compromise
 
-Certificate revocation is not checked during the handshake. The private CA
-publishes no CRL or OCSP endpoint, so the client and listener disable revocation
-lookup rather than silently fetching nothing. A leaf cannot be revoked by
-reference; trust is replaced by replacing certificates.
+Certificate revocation is not checked during the handshake. The clients and
+listeners do not fetch CRLs or OCSP responses, even if the issuing CA publishes
+them. Removing or revoking an intermediate in the issuer does not block peers
+that can still present a valid chain to the configured root.
 
-If a workload leaf or the CA private key is compromised:
+If a workload leaf or any CA private key in the trusted hierarchy is compromised:
 
 - Generate a new root and all four leaves. The current design trusts exactly one
   root, so there is no trust-bundle overlap period: the old root must be removed
@@ -387,14 +398,16 @@ prerequisites into failures instead of skips.
 
 `IssuedWorkloadCertificateTests` exercises all four caller/server pairs over
 real loopback HTTP/2 using the development certificates and the same TLS 1.3
-configuration as the application. It uses the `localhost` SAN and starts
-isolated Kestrel listeners; a running Aspire instance is not required. These
-NUnit tests are explicit and are not run by the normal suite or CI.
+configuration as the application. It starts isolated Kestrel listeners; a
+running Aspire instance is not required. By default it verifies the `localhost`
+SAN used by Aspire. Set `MEHRAK_MTLS_USE_COMPOSE_HOSTNAMES=1` to verify the
+`application` and `image-processor` SANs instead. These NUnit tests are explicit
+and are not run by the normal suite or CI.
 
 On Linux with .NET 11 and OpenSSL 3.5+, run from `MehrakBot/`:
 
 ```bash
-# Set only when overriding the repository-root certificates/ directory.
+# Set only when overriding the default MehrakBot/certificates/mtls/ directory.
 # export MEHRAK_MTLS_BUNDLE_DIR=/path/to/dev-bundles
 # For password-protected bundles; keep the password file outside the checkout.
 export MEHRAK_MTLS_BUNDLE_PASSWORD_FILE=/path/to/dev-bundle.pass

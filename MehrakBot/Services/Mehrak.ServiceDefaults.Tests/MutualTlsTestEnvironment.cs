@@ -167,7 +167,40 @@ public sealed class MutualTlsTestPki : IDisposable
         return ca;
     }
 
+    public TestCa CreateIntermediate(TestCa issuer, string name)
+    {
+        var certificatePath = Path.Combine(m_Root, $"{name}.pem");
+        var keyPath = Path.Combine(m_Root, $"{name}-key.pem");
+        var csrPath = Path.Combine(m_Root, $"{name}.csr");
+        var extensionPath = Path.Combine(m_Root, $"{name}.ext");
+        File.WriteAllLines(extensionPath,
+            ["basicConstraints=critical,CA:TRUE,pathlen:0", "keyUsage=critical,keyCertSign,cRLSign"]);
+        Run("req", "-new", "-newkey", "mldsa87", "-nodes",
+            "-keyout", keyPath, "-out", csrPath, "-subj", $"/CN=Mehrak mTLS test {name} CA");
+        Run("x509", "-req", "-in", csrPath,
+            "-CA", issuer.CertificatePath, "-CAkey", issuer.PrivateKeyPath, "-CAcreateserial",
+            "-days", "2", "-out", certificatePath, "-extfile", extensionPath);
+        return new TestCa(name, certificatePath, keyPath);
+    }
+
     public TestLeaf GetLeaf(TestCa ca, string role) => CreateLeaf(ca, role, role, "serverAuth,clientAuth");
+
+    public TestLeaf AddChainToBundle(TestLeaf leaf, string chainPem)
+    {
+        var path = Path.ChangeExtension(leaf.Pkcs12Path, ".chain.p12");
+        Run("pkcs12", "-export", "-out", path,
+            "-inkey", leaf.PrivateKeyPath, "-in", leaf.CertificatePath,
+            "-certfile", chainPem, "-passout", $"pass:{leaf.Password}");
+        return leaf with { Pkcs12Path = path };
+    }
+
+    public string CombineCaCertificates(string name, params TestCa[] issuers)
+    {
+        var path = Path.Combine(m_Root, $"{name}.pem");
+        File.WriteAllText(path, string.Join(Environment.NewLine,
+            issuers.Select(issuer => File.ReadAllText(issuer.CertificatePath))));
+        return path;
+    }
 
     public TestLeaf CreateLeaf(
         TestCa ca,

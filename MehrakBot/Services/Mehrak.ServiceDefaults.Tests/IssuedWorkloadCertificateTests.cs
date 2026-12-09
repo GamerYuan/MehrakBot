@@ -1,4 +1,5 @@
 ﻿using System.Net;
+using System.Net.Sockets;
 using Mehrak.ServiceDefaults.Tests;
 using Microsoft.Extensions.Configuration;
 
@@ -23,8 +24,8 @@ public sealed class IssuedWorkloadCertificateTests
 
         await using var server = await MutualTlsTestServer.StartAsync(
             Path.Combine(bundleDirectory, $"{serverWorkload}.p12"), caPath, password);
-        // Match Aspire's DNS hostname, not the IP address in the generated fixture's URL.
-        var address = new UriBuilder(server.HttpsAddress) { Host = "localhost" }.Uri;
+        var useComposeHostnames = Environment.GetEnvironmentVariable("MEHRAK_MTLS_USE_COMPOSE_HOSTNAMES") == "1";
+        var address = new UriBuilder(server.HttpsAddress) { Host = useComposeHostnames ? serverWorkload : "localhost" }.Uri;
         using var identity = MutualTlsIdentity.Load(new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?>
             {
@@ -32,7 +33,26 @@ public sealed class IssuedWorkloadCertificateTests
                 ["Mtls:CaCertificatePath"] = caPath,
                 ["Mtls:CertificatePassword"] = password
             }).Build(), MutualTlsUsage.Client);
-        using var http = new HttpClient(identity.CreateClientHandler(address))
+        using var handler = identity.CreateClientHandler(address);
+        if (useComposeHostnames)
+        {
+            // Dial the test listener without replacing the hostname used for TLS verification.
+            handler.ConnectCallback = async (_, cancellationToken) =>
+            {
+                var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                try
+                {
+                    await socket.ConnectAsync(IPAddress.Loopback, server.ListenPort, cancellationToken);
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch
+                {
+                    socket.Dispose();
+                    throw;
+                }
+            };
+        }
+        using var http = new HttpClient(handler, disposeHandler: false)
         {
             BaseAddress = address,
             DefaultRequestVersion = HttpVersion.Version20,
@@ -63,7 +83,8 @@ public sealed class IssuedWorkloadCertificateTests
             // The Git marker is a file in a linked worktree and a directory in the main checkout.
             var git = Path.Combine(parent.FullName, ".git");
             if (File.Exists(git) || Directory.Exists(git))
-                return Path.GetFullPath(string.IsNullOrWhiteSpace(directory) ? "certificates" : directory,
+                return Path.GetFullPath(
+                    string.IsNullOrWhiteSpace(directory) ? "MehrakBot/certificates/mtls" : directory,
                     parent.FullName);
         }
 
