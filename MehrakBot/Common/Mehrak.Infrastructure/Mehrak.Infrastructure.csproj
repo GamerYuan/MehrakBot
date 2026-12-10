@@ -9,6 +9,8 @@
     <ItemGroup>
         <PackageReference Include="AWSSDK.S3" Version="4.0.104.12" />
         <PackageReference Include="ClickHouse.Driver" Version="1.5.0" />
+        <!-- Override the vulnerable version pulled in by OpenIddict through Microsoft.IdentityModel.Tokens (GHSA-jhxf-6qff-p2jg). -->
+        <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
         <PackageReference Include="Microsoft.EntityFrameworkCore" Version="11.0.0" />
         <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.0">
           <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
