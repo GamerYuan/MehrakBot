@@ -1,0 +1,29 @@
+services:
+  otel-collector:
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes: !override
+      - ./otel/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+    ports:
+      - "127.0.0.1:14317:4317"
+
+  otel-host-monitor:
+    image: otel/opentelemetry-collector-contrib:0.154.0
+    command: ["--config=/etc/otel-hostmetrics.yaml", "--config=/etc/otel-host-monitor-config.yaml"]
+    network_mode: host
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    restart: unless-stopped
+    volumes:
+      - ./otel/otel-hostmetrics.yaml:/etc/otel-hostmetrics.yaml:ro
+      - ./otel/otel-host-monitor-config.yaml:/etc/otel-host-monitor-config.yaml:ro
+      - type: bind
+        source: /
+        target: /hostfs
+        read_only: true
+        bind:
+          propagation: rslave
+          create_host_path: false
+    depends_on:
+      - otel-collector

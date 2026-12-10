@@ -10,6 +10,8 @@ Mehrak also features a simple CRUD maintainer dashboard, aimed to allow contribu
 
 ### [Dev Guide](docs)
 
+For deployment metrics, see [Linux host monitoring](docs/host-monitoring.md).
+
 ## Table of Contents
 
 - Contributing

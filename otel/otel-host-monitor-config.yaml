@@ -1,0 +1,22 @@
+receivers:
+  hostmetrics:
+    scrapers:
+      filesystem:
+        metrics:
+          system.filesystem.utilization:
+            enabled: true
+
+exporters:
+  otlp_grpc:
+    endpoint: 127.0.0.1:14317
+    tls:
+      insecure: true
+
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    metrics:
+      receivers: [hostmetrics]
+      exporters: [otlp_grpc]

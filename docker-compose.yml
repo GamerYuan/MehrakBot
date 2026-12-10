@@ -329,9 +329,10 @@ services:
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.154.0
-    command: ["--config=/etc/otel-collector-config.yaml"]
+    command: ["--config=/etc/otel-collector-config.yaml", "--config=/etc/otel-hostmetrics.yaml"]
     volumes:
-      - ./otel/otel-collector-config.yaml:/etc/otel-collector-config.yaml
+      - ./otel/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+      - ./otel/otel-hostmetrics.yaml:/etc/otel-hostmetrics.yaml:ro
       # Hostmetrics uses root_path /hostfs, so only the
       # proc/sys mounts are required. The host root filesystem is intentionally
       # not mounted.
