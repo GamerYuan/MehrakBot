@@ -34,7 +34,8 @@ dotnet test --filter "FullyQualifiedName~GenshinCharacter"
   git lfs pull
   ```
 - **Local configuration** — create `.env.local` from `.env.template` for Compose, place the ImageSharp license at `MehrakBot/sixlabors.lic`, and ensure the ignored `seaweed-s3/s3.json` exists before running Aspire.
-- **Local dev with Aspire** — from the repo root, launch all services and infrastructure:
+- **mTLS certificates** — issue the ML-DSA-87 workload certificates separately from the deployment checkout. Keep the encrypted CA private key offline. Aspire, Compose, and opt-in tests default to `MehrakBot/certificates/mtls/`. Install only development bundles in a local checkout; provision production bundles separately on the deploy host. See [docs/mtls.md](docs/mtls.md) for password and worktree setup.
+- **Local dev with Aspire** — run on Linux (WSL 2 on a Windows host) with OpenSSL 3.5+ and Docker accessible to the Linux Aspire process. From the repo root, launch all services and infrastructure:
   ```
   aspire run
   ```
@@ -70,14 +71,14 @@ MehrakBot/
 ## Request Flow
 
 ```
-Discord User -> Bot Module -> CommandExecutorService -> gRPC -> GrpcApplicationService
+Discord User -> Bot Module -> CommandExecutorService -> gRPC (mTLS) -> GrpcApplicationService
   -> CommandDispatcher (bounded channel, concurrency-limited) -> keyed IApplicationService
   -> optional ICardService -> attachment storage -> CommandResult -> Bot -> Discord
 ```
 
 ## Architecture Gotchas
 
-**Multi-process system.** Bot and Dashboard are gRPC **clients**; Application and ImageProcessor are gRPC **servers** (Application = core logic/cards, ImageProcessor = ML image processing via ONNX+OpenCV). MigrationService runs EF Core migrations. Run the AppHost to start everything; for end-to-end testing all client+server services must be up.
+**Multi-process system.** Bot, Dashboard, and Application are gRPC **clients**; Application and ImageProcessor are gRPC **servers** (Application = core logic/cards, ImageProcessor = ML image processing via ONNX+OpenCV). MigrationService runs EF Core migrations. Run the AppHost to start everything; for end-to-end testing all client+server services must be up. Service-to-service gRPC uses mutual TLS 1.3 over HTTP/2 with ML-DSA-87 workload certificates signed by one dedicated private CA. Each service loads its own leaf and key at startup (private key, ML-DSA-87, non-CA basic constraints, the clientAuth/serverAuth EKUs that service requires, and a chain to that CA are validated before listeners bind). Intermediates can be supplied in the PKCS#12 or CA PEM; each service presents its chain, and only the configured root is trusted. Servers require explicit clientAuth, a chain to that root, and exactly one URI SAN on their caller allowlist: Bot or Dashboard for Application, and Application or Dashboard for ImageProcessor. Clients require explicit serverAuth, a chain to that root, and native hostname verification. The issuer must bind each workload to its own URI SAN. Application and ImageProcessor bind one mTLS HTTP/2 port (12000/13000) plus a loopback-only plaintext HTTP/1.1 health port (12001/13001); there is no plaintext gRPC or UDS path. `builder.WebHost.UseMutualTlsServer(...)` disables Kestrel's `PreferHostingUrls` and `MutualTlsIdentity.ConfigureServer` clears Kestrel's configuration endpoint loader, so `Kestrel:Endpoints`, `ASPNETCORE_URLS`, `HTTP_PORTS`, and `ASPNETCORE_PREFERHOSTINGURLS` cannot add or displace listeners. Dashboard's public HTTPS ingress/auth, Discord, HoYoLAB, OTLP, and SeaweedFS paths are outside this mesh. See [mTLS](docs/mtls.md).
 
 **Command dispatch is keyed DI.** Every command needs:
 
@@ -133,7 +134,7 @@ The frontend talks to Dashboard REST endpoints for a **subset** of bot functiona
 
 ## CI & Deploy
 
-- **CI** (`validation.yml`): runs on `ubuntu-24.04` with the SDK selected by `MehrakBot/global.json`; does `dotnet restore` → `dotnet build --configuration Release` → `dotnet test`
+- **CI** (`validation.yml`): runs on `ubuntu-26.04` with the SDK selected by `MehrakBot/global.json`. Runs `dotnet restore` → `dotnet build --configuration Release` → `dotnet test`, plus a strict mTLS fixture job using the runner's OpenSSL.
 - **Release image builds** (`build.yml`): triggered by `v*` tags; builds and pushes Application, Bot, Dashboard, ImageProcessor, and MigrationService images to GHCR
 - **GitHub releases** (`release.yml`): triggered by `v*` tags; archives `MehrakBot/Assets` and creates the release
 - ImageProcessor's Dockerfile uses a custom build image with OpenCV/OpenCvSharp preinstalled (`ghcr.io/gameryuan/mehrakbot/mehrak-app-base`). Application uses the stock .NET SDK image.

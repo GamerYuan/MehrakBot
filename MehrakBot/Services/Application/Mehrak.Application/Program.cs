@@ -1,4 +1,5 @@
-﻿using Mehrak.Application;
+﻿using System.Net;
+using Mehrak.Application;
 using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Models;
 using Mehrak.Application.Shared.Services;
@@ -29,6 +30,11 @@ public class Program
 
         builder.AddSerilogOtlp("MehrakApplication");
 
+        var mtls = MutualTlsIdentity.Load(builder.Configuration, MutualTlsUsage.Client | MutualTlsUsage.Server);
+        var mtlsServer = MutualTlsServerOptions.Load(builder.Configuration);
+        builder.Services.AddSingleton(mtls);
+        builder.WebHost.UseMutualTlsServer(mtls, mtlsServer, MutualTlsListener.Application);
+
         builder.Services.Configure<S3StorageConfig>(builder.Configuration.GetSection("Storage"));
         builder.Services.Configure<RedisConfig>(options =>
         {
@@ -56,11 +62,18 @@ public class Program
         builder.Services.AddHostedService<AttachmentExpirationBackgroundService>();
         builder.Services.AddApplicationServices();
 
+        var imageProcessorAddress = MutualTlsIdentity.RequireHttpsAddress(builder.Configuration, "image-processor");
         builder.Services.AddGrpcClient<Proto.ImageProcessorService.ImageProcessorServiceClient>(options =>
         {
-            var address = builder.Configuration.GetConnectionString("image-processor") ?? "http://image-processor";
-            options.Address = new Uri(address);
-        });
+            options.Address = imageProcessorAddress;
+        })
+            .ConfigurePrimaryHttpMessageHandler(() =>
+                mtls.CreateClientHandler(imageProcessorAddress))
+            .ConfigureChannel(options =>
+            {
+                options.HttpVersion = HttpVersion.Version20;
+                options.HttpVersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            });
 
         builder.Services.AddSingleton<CommandDispatcher>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<CommandDispatcher>());
@@ -69,6 +82,7 @@ public class Program
 
         var app = builder.Build();
 
+        app.UseMutualTlsHealthIsolation(mtlsServer);
         app.MapDefaultEndpoints();
 
         // Configure the HTTP request pipeline.

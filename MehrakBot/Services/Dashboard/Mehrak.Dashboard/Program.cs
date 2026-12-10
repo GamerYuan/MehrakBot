@@ -82,6 +82,9 @@ public class Program
         builder.Services.AddDashboardInfrastructureHostedServices();
         builder.Services.AddSingleton<GameRoleApiService>();
 
+        var mtls = MutualTlsIdentity.Load(builder.Configuration, MutualTlsUsage.Client);
+        builder.Services.AddSingleton(mtls);
+
         builder.Services.AddHttpClient("Default").ConfigurePrimaryHttpMessageHandler(() =>
             new HttpClientHandler
             {
@@ -171,17 +174,31 @@ public class Program
                 }
             ]);
 
+        var applicationAddress = MutualTlsIdentity.RequireHttpsAddress(builder.Configuration, "application");
         builder.Services.AddGrpcClient<ApplicationService.ApplicationServiceClient>(options =>
         {
-            var address = builder.Configuration.GetConnectionString("application") ?? "http://application";
-            options.Address = new Uri(address);
-        });
+            options.Address = applicationAddress;
+        })
+            .ConfigurePrimaryHttpMessageHandler(() =>
+                mtls.CreateClientHandler(applicationAddress))
+            .ConfigureChannel(options =>
+            {
+                options.HttpVersion = HttpVersion.Version20;
+                options.HttpVersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            });
 
+        var imageProcessorAddress = MutualTlsIdentity.RequireHttpsAddress(builder.Configuration, "image-processor");
         builder.Services.AddGrpcClient<ImageProcessorService.ImageProcessorServiceClient>(options =>
         {
-            var address = builder.Configuration.GetConnectionString("image-processor") ?? "http://image-processor";
-            options.Address = new Uri(address);
-        });
+            options.Address = imageProcessorAddress;
+        })
+            .ConfigurePrimaryHttpMessageHandler(() =>
+                mtls.CreateClientHandler(imageProcessorAddress))
+            .ConfigureChannel(options =>
+            {
+                options.HttpVersion = HttpVersion.Version20;
+                options.HttpVersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            });
 
         builder.Services.AddSingleton<IImageClassificationService, ImageClassificationGrpcClient>();
 

@@ -14,7 +14,7 @@ on:
 jobs:
   build-and-test:
     name: Build & Test
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout code
@@ -75,3 +75,26 @@ jobs:
           name: test-output-images
           path: MehrakBot/Services/Application/Mehrak.Application.Tests/bin/Debug/net11.0/Output/
           if-no-files-found: ignore
+
+  mtls-linux:
+    name: mTLS Linux (ML-DSA-87)
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: false
+          persist-credentials: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: MehrakBot/global.json
+
+      - name: Run mTLS Linux fixture
+        working-directory: ./MehrakBot
+        env:
+          MEHRAK_MTLS_FIXTURE_STRICT: "true"
+        run: dotnet test Services/Mehrak.ServiceDefaults.Tests/Mehrak.ServiceDefaults.Tests.csproj --configuration Release
