@@ -166,7 +166,7 @@ public sealed class MutualTlsPolicyTests
 
         var serverOptions = ServerOptions(12000, 12001);
         Assert.Throws<InvalidOperationException>(() =>
-            clientIdentity.ConfigureServer(new KestrelServerOptions(), serverOptions));
+            clientIdentity.ConfigureServer(new KestrelServerOptions(), serverOptions, MutualTlsListener.Application));
 
         var address = new Uri("https://application:12000");
         Assert.Throws<InvalidOperationException>(() =>

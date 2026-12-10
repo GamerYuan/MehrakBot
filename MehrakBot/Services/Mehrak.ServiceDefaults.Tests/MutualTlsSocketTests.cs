@@ -19,7 +19,6 @@ public sealed class MutualTlsSocketTests
 
     private MutualTlsTestServer m_Application = null!;
     private MutualTlsTestServer m_ImageProcessor = null!;
-    private TestLeaf m_ArbitraryClient = null!;
     private TestLeaf m_ServerOnlyClient = null!;
     private TestLeaf m_NoEkuClient = null!;
 
@@ -27,26 +26,21 @@ public sealed class MutualTlsSocketTests
     public async Task StartServers()
     {
         m_Application = await MutualTlsTestServer.StartAsync(
-            MutualTlsTestEnvironment.GetLeaf(ApplicationLeaf));
+            MutualTlsTestEnvironment.GetLeaf(ApplicationLeaf), MutualTlsListener.Application);
         m_ImageProcessor = await MutualTlsTestServer.StartAsync(
-            MutualTlsTestEnvironment.GetLeaf(ImageProcessorLeaf));
-
-        // Any CA-issued clientAuth leaf is accepted, with no per-listener role list.
-        m_ArbitraryClient = MutualTlsTestEnvironment.Pki.CreateLeaf(
-            MutualTlsTestEnvironment.Pki.RootCa,
-            keyName: "arbitrary-client",
-            dnsName: "new-worker",
-            enhancedKeyUsage: "clientAuth");
+            MutualTlsTestEnvironment.GetLeaf(ImageProcessorLeaf), MutualTlsListener.ImageProcessor);
         m_ServerOnlyClient = MutualTlsTestEnvironment.Pki.CreateLeaf(
             MutualTlsTestEnvironment.Pki.RootCa,
             keyName: "server-only-client",
             dnsName: "new-worker",
-            enhancedKeyUsage: "serverAuth");
+            enhancedKeyUsage: "serverAuth",
+            callerUris: ["urn:mehrak:service:bot"]);
         m_NoEkuClient = MutualTlsTestEnvironment.Pki.CreateLeaf(
             MutualTlsTestEnvironment.Pki.RootCa,
             keyName: "no-eku-client",
             dnsName: "new-worker",
-            enhancedKeyUsage: "");
+            enhancedKeyUsage: "",
+            callerUris: ["urn:mehrak:service:bot"]);
     }
 
     [OneTimeTearDown]
@@ -90,7 +84,7 @@ public sealed class MutualTlsSocketTests
         var clientLeaf = pki.AddChainToBundle(pki.GetLeaf(clientIssuer, "bot"), clientIssuer.CertificatePath);
         var serverCaPem = pki.CombineCaCertificates("server-ca-bundle", serverIssuer, pki.RootCa);
         await using var server = await MutualTlsTestServer.StartAsync(
-            serverLeaf.Pkcs12Path, serverCaPem, serverLeaf.Password);
+            serverLeaf.Pkcs12Path, serverCaPem, MutualTlsListener.Application, serverLeaf.Password);
         using var client = LoadIdentity(clientLeaf);
         using var handler = client.CreateClientHandler(server.HttpsAddress);
         using var http = CreateHttpClient(handler, server.HttpsAddress);
@@ -100,26 +94,33 @@ public sealed class MutualTlsSocketTests
         Assert.That(response.Version, Is.EqualTo(HttpVersion.Version20));
     }
 
-    [Test]
-    public async Task ArbitraryCaIssuedClientCertificateWithoutRoleNameIsAccepted()
+    [TestCase(ApplicationLeaf, ApplicationLeaf)]
+    [TestCase("bot", ImageProcessorLeaf)]
+    public async Task CallerAuthorizedForAnotherListenerIsRejected(string clientWorkload, string serverWorkload)
     {
-        using var client = LoadIdentity(m_ArbitraryClient);
-        using var handler = client.CreateClientHandler(m_Application.HttpsAddress);
-        using var http = CreateHttpClient(handler, m_Application.HttpsAddress);
+        using var client = LoadIdentity(MutualTlsTestEnvironment.GetLeaf(clientWorkload));
+        var address = GetServer(serverWorkload).HttpsAddress;
+        using var handler = client.CreateClientHandler(address);
+        using var http = CreateHttpClient(handler, address);
 
-        using var response = await http.GetAsync("/");
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        await AssertRejectedAsync(http, $"{clientWorkload} calling {serverWorkload}");
     }
 
-    [Test]
-    public async Task ApplicationCertificateCanCallTheApplicationListener()
+    [TestCase("missing-uri")]
+    [TestCase("unknown-uri", "urn:mehrak:service:new-worker")]
+    [TestCase("case-variant-uri", "URN:mehrak:service:bot")]
+    [TestCase("encoded-uri", "urn:mehrak:service:%62ot")]
+    [TestCase("multiple-uris", "urn:mehrak:service:bot", "urn:mehrak:service:application")]
+    [TestCase("duplicate-uri", "urn:mehrak:service:bot", "urn:mehrak:service:bot")]
+    public async Task MissingUnknownOrAmbiguousCallerUriIsRejected(string keyName, params string[] callerUris)
     {
-        using var client = LoadIdentity(MutualTlsTestEnvironment.GetLeaf(ApplicationLeaf));
+        var pki = MutualTlsTestEnvironment.Pki;
+        var leaf = pki.CreateLeaf(pki.RootCa, keyName, "bot", "clientAuth", callerUris: callerUris);
+        using var client = LoadIdentity(leaf);
         using var handler = client.CreateClientHandler(m_Application.HttpsAddress);
         using var http = CreateHttpClient(handler, m_Application.HttpsAddress);
 
-        using var response = await http.GetAsync("/");
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        await AssertRejectedAsync(http, keyName);
     }
 
     [Test]
@@ -299,6 +300,7 @@ public sealed class MutualTlsSocketTests
         {
             await using var server = await MutualTlsTestServer.StartAsync(
                 MutualTlsTestEnvironment.GetLeaf(ApplicationLeaf),
+                MutualTlsListener.Application,
                 settings,
                 serverUrls: $"http://127.0.0.1:{urlsPort}");
 

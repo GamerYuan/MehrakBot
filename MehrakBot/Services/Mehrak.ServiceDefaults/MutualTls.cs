@@ -1,4 +1,5 @@
-﻿using System.Net;
+﻿using System.Formats.Asn1;
+using System.Net;
 using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography;
@@ -64,18 +65,29 @@ public enum MutualTlsUsage
     Server = 2
 }
 
+/// <summary>The internal gRPC listener whose caller allowlist applies.</summary>
+public enum MutualTlsListener
+{
+    Application = 1,
+    ImageProcessor
+}
+
 /// <summary>
-/// Loads the process workload certificate and the dedicated private CA, validates
-/// both, and builds pinned mTLS server/client configurations from them. Trust is
-/// shared: a server accepts any leaf that chains to the configured CA and
-/// explicitly carries clientAuth, and a client accepts any leaf that chains to
-/// it, explicitly carries serverAuth, and matches the requested host.
+/// Loads a workload identity and its private CA. Servers require an authorized
+/// caller URI SAN in addition to chain trust and clientAuth. Clients validate
+/// chain trust, serverAuth, and the requested hostname.
 /// </summary>
 public sealed class MutualTlsIdentity : IDisposable
 {
     private const string ClientAuthOid = "1.3.6.1.5.5.7.3.2";
     private const string ServerAuthOid = "1.3.6.1.5.5.7.3.1";
     private const string MlDsa87Oid = "2.16.840.1.101.3.4.3.19";
+    private const string SubjectAlternativeNameOid = "2.5.29.17";
+    private const string BotCallerUri = "urn:mehrak:service:bot";
+    private const string DashboardCallerUri = "urn:mehrak:service:dashboard";
+    private const string ApplicationCallerUri = "urn:mehrak:service:application";
+
+    private static readonly Asn1Tag UriSanTag = new(TagClass.ContextSpecific, 6);
 
     private readonly SslStreamCertificateContext m_CertificateContext;
     private readonly X509Certificate2 m_CaCertificate;
@@ -172,11 +184,18 @@ public sealed class MutualTlsIdentity : IDisposable
     /// <see cref="MutualTlsServerHostingExtensions.UseMutualTlsServer"/> so hosting URL
     /// preference is disabled as well.
     /// </summary>
-    public void ConfigureServer(KestrelServerOptions kestrel, MutualTlsServerOptions server)
+    public void ConfigureServer(
+        KestrelServerOptions kestrel, MutualTlsServerOptions server, MutualTlsListener listener)
     {
         ArgumentNullException.ThrowIfNull(kestrel);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref m_Disposed) != 0, this);
         RequireEnhancedKeyUsage(Certificate, ServerAuthOid, "serverAuth");
+        var otherCallerUri = listener switch
+        {
+            MutualTlsListener.Application => BotCallerUri,
+            MutualTlsListener.ImageProcessor => ApplicationCallerUri,
+            _ => throw new ArgumentOutOfRangeException(nameof(listener), listener, null)
+        };
 
         // Kestrel binds configuration-defined endpoints in addition to code-backed
         // listeners. Drop the loader so an ambient Kestrel:Endpoints section cannot
@@ -200,7 +219,9 @@ public sealed class MutualTlsIdentity : IDisposable
                     CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
                     CertificateChainPolicy = CreateChainPolicy(m_CaCertificate, ClientAuthOid),
                     RemoteCertificateValidationCallback = (_, certificate, _, errors) =>
-                        ValidatePeer(certificate, errors, ClientAuthOid)
+                        certificate is X509Certificate2 peer &&
+                        ValidatePeer(peer, errors, ClientAuthOid) &&
+                        IsAuthorizedCaller(peer, otherCallerUri)
                 })
             });
         });
@@ -330,6 +351,50 @@ public sealed class MutualTlsIdentity : IDisposable
         certificate is X509Certificate2 peer &&
         HasEnhancedKeyUsage(peer, requiredEnhancedKeyUsage);
 
+    private static bool IsAuthorizedCaller(X509Certificate2 certificate, string otherCallerUri)
+    {
+        X509Extension? san = null;
+        foreach (var extension in certificate.Extensions)
+        {
+            if (extension.Oid?.Value != SubjectAlternativeNameOid)
+                continue;
+            if (san is not null)
+                return false;
+            san = extension;
+        }
+
+        if (san is null)
+            return false;
+
+        try
+        {
+            // Compare the signed URI bytes as an IA5 string, without URI normalization.
+            var reader = new AsnReader(san.RawData, AsnEncodingRules.DER);
+            var names = reader.ReadSequence();
+            reader.ThrowIfNotEmpty();
+            string? callerUri = null;
+            while (names.HasData)
+            {
+                if (!names.PeekTag().HasSameClassAndValue(UriSanTag))
+                {
+                    names.ReadEncodedValue();
+                    continue;
+                }
+
+                if (callerUri is not null)
+                    return false;
+
+                callerUri = names.ReadCharacterString(UniversalTagNumber.IA5String, UriSanTag);
+            }
+
+            return callerUri == DashboardCallerUri || callerUri == otherCallerUri;
+        }
+        catch (AsnContentException)
+        {
+            return false;
+        }
+    }
+
     private static void RequireEnhancedKeyUsage(
         X509Certificate2 certificate,
         string requiredEnhancedKeyUsage,
@@ -435,14 +500,15 @@ public static class MutualTlsServerHostingExtensions
     public static IWebHostBuilder UseMutualTlsServer(
         this IWebHostBuilder webHost,
         MutualTlsIdentity identity,
-        MutualTlsServerOptions server)
+        MutualTlsServerOptions server,
+        MutualTlsListener listener)
     {
         ArgumentNullException.ThrowIfNull(webHost);
         ArgumentNullException.ThrowIfNull(identity);
         ArgumentNullException.ThrowIfNull(server);
 
         webHost.UseSetting(WebHostDefaults.PreferHostingUrlsKey, bool.FalseString);
-        return webHost.ConfigureKestrel(options => identity.ConfigureServer(options, server));
+        return webHost.ConfigureKestrel(options => identity.ConfigureServer(options, server, listener));
     }
 }
 

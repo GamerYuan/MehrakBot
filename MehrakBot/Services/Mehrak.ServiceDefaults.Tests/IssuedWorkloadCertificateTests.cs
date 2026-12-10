@@ -22,8 +22,14 @@ public sealed class IssuedWorkloadCertificateTests
             ? Environment.GetEnvironmentVariable("Mtls__CertificatePassword")
             : (await File.ReadAllTextAsync(passwordFile)).TrimEnd('\r', '\n');
 
+        var listener = serverWorkload switch
+        {
+            "application" => MutualTlsListener.Application,
+            "image-processor" => MutualTlsListener.ImageProcessor,
+            _ => throw new ArgumentOutOfRangeException(nameof(serverWorkload), serverWorkload, null)
+        };
         await using var server = await MutualTlsTestServer.StartAsync(
-            Path.Combine(bundleDirectory, $"{serverWorkload}.p12"), caPath, password);
+            Path.Combine(bundleDirectory, $"{serverWorkload}.p12"), caPath, listener, password);
         var useComposeHostnames = Environment.GetEnvironmentVariable("MEHRAK_MTLS_USE_COMPOSE_HOSTNAMES") == "1";
         var address = new UriBuilder(server.HttpsAddress) { Host = useComposeHostnames ? serverWorkload : "localhost" }.Uri;
         using var identity = MutualTlsIdentity.Load(new ConfigurationBuilder().AddInMemoryCollection(

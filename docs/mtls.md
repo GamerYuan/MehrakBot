@@ -6,36 +6,49 @@ socket, TLS-terminating sidecar, or process-wide TLS override.
 
 ## Trust model
 
-There is one dedicated private ML-DSA-87 CA for the mesh. Each service gets its
-own ML-DSA-87 leaf and private key, signed by that CA. Trust is shared rather
-than role-pinned:
+There is one dedicated private ML-DSA-87 root for the mesh. Each service has its
+own ML-DSA-87 leaf and private key. Clients validate the server's chain to that
+root, explicit `serverAuth` EKU, and the hostname in the connection string
+using native .NET hostname verification. Issue exact DNS SANs; native hostname
+verification can accept wildcards if the issuer allows them.
 
-- A server accepts any client certificate that chains to the configured CA and
-  explicitly carries the `clientAuth` EKU.
-- A client accepts any server certificate that chains to the CA, explicitly
-  carries the `serverAuth` EKU, and matches the host name in its
-  `ConnectionStrings` using native .NET hostname verification. Certificates are
-  issued with exact SANs and no wildcard SANs. That exact-SAN rule is an issuer
-  policy, not an extra runtime check: native hostname verification will accept a
-  wildcard SAN if one is issued.
-- A newly issued client leaf signed by this CA can call either server. There is
-  no per-listener caller allowlist, and Certificate SANs are not parsed for
-  workload role names.
+Servers validate the client's chain to the same root, require an explicit
+`clientAuth` EKU, and authorize the caller during the TLS handshake. The leaf
+must have exactly one URI SAN, with an exact, case-sensitive match:
 
-Server leaves must contain every host name clients use. `application` and
-`image-processor` are the Compose service names, so the production leaves use:
+| Listener | Allowed URI SANs |
+|---|---|
+| Application | `urn:mehrak:service:bot`, `urn:mehrak:service:dashboard` |
+| ImageProcessor | `urn:mehrak:service:application`, `urn:mehrak:service:dashboard` |
 
-- `application`: `DNS:application` plus `DNS:localhost` for AppHost development
-- `image-processor`: `DNS:image-processor` plus `DNS:localhost` for AppHost development
+Missing, unrecognized, or multiple URI SANs are rejected. DNS SANs, the
+subject CN, and bundle names do not grant caller access. Server DNS SANs and
+caller URI SANs serve different purposes and can coexist on one certificate.
 
-Add any deployment-specific DNS name to the corresponding server leaf. Add
-`IP:127.0.0.1` to a server leaf only if a client connects with an IP address.
-Client leaves need no particular SAN; their role-shaped file names are only an
-operator convenience.
+### Workload certificate profiles
 
-The Bot → Application, Dashboard → Application, Application → ImageProcessor,
-and Dashboard → ImageProcessor paths are the intended traffic, but they are a
-deployment convention rather than a code-enforced allowlist.
+Keep `basicConstraints=critical,CA:FALSE` and
+`keyUsage=critical,digitalSignature` on each ML-DSA-87 leaf. Create an issuance
+profile (or equivalent enrollment policy) per workload on the online
+intermediate and set the following EKUs and SANs:
+
+| Bundle | EKUs | URI SAN | DNS SANs |
+|---|---|---|---|
+| `bot.p12` | `clientAuth` | `urn:mehrak:service:bot` | None required |
+| `dashboard.p12` | `clientAuth` | `urn:mehrak:service:dashboard` | None required |
+| `application.p12` | `clientAuth,serverAuth` | `urn:mehrak:service:application` | `application`; add `localhost` for Aspire |
+| `image-processor.p12` | `serverAuth` | None required | `image-processor`; add `localhost` for Aspire |
+
+Have the issuer set the SANs from the authorized profile; do not blindly copy
+requester-supplied CSR SANs. Restrict each workload's enrollment credentials
+to its own profile. This is essential: any issuer under the configured root
+that can mint an allowed URI can impersonate that caller.
+
+Use a separate development hierarchy. For a development bundle that works in
+both Aspire and Compose, include both listed DNS names on each server leaf.
+The production leaves do not need `localhost`. Add other DNS names only if
+clients really connect through those names. An IP SAN is only needed if a
+connection string uses the IP address directly.
 
 ## Listener layout
 
@@ -171,9 +184,9 @@ EOF
 
 # Minimal EKUs for each workload: clients can only authenticate as clients,
 # servers can only serve, and Application does both.
-issue_leaf bot             "DNS:bot" clientAuth
-issue_leaf dashboard       "DNS:dashboard" clientAuth
-issue_leaf application     "DNS:application,DNS:localhost" "serverAuth,clientAuth"
+issue_leaf bot             "URI:urn:mehrak:service:bot" clientAuth
+issue_leaf dashboard       "URI:urn:mehrak:service:dashboard" clientAuth
+issue_leaf application     "URI:urn:mehrak:service:application,DNS:application,DNS:localhost" "serverAuth,clientAuth"
 issue_leaf image-processor "DNS:image-processor,DNS:localhost" serverAuth
 
 # Publish only the CA certificate and protected bundles.
@@ -275,9 +288,18 @@ certificate in `ca.pem`. Include the issuing certificate(s) in each workload
 PKCS#12 or append them to `ca.pem`. A PEM containing only the intermediate
 does not configure trust. The TLS client and server each present their
 validated intermediate chain. Only the configured root is trusted; no CA
-certificate carried in a PKCS#12 becomes a trust anchor. Use a dedicated
-mesh root: other issuers under the same root can also issue certificates
-accepted by the mesh if their chains and usage are valid.
+certificate carried in a PKCS#12 becomes a trust anchor. When exporting from
+an existing PKI, package each leaf and its own private key with the public
+intermediate chain. For example, in a restricted staging directory:
+
+```bash
+openssl pkcs12 -export -inkey application-key.pem -in application.pem \
+  -certfile issuing-chain.pem -out application.p12 \
+  -passout env:MTLS_CERTIFICATE_PASSWORD
+```
+
+Install the offline root's public certificate as `ca.pem`, not just the
+issuing intermediate. Do not copy any CA private key.
 
 ## Revocation and compromise
 
@@ -313,7 +335,15 @@ If a workload leaf or any CA private key in the trusted hierarchy is compromised
 
 ## Coordinated rollout and rollback
 
-This is an all-or-nothing protocol change: an old plaintext client cannot talk to
+If upgrading an already-mTLS deployment, reissue Bot, Dashboard, and
+Application with their required URI SANs and restart those workloads with the
+new bundles before enabling caller authorization on the listeners. Old mTLS
+listeners accept the new certificates; the new listeners reject old
+certificates missing the caller URI. Reissue ImageProcessor only if its
+existing server certificate is otherwise due for replacement or lacks the
+needed DNS SANs.
+
+For a migration from plaintext, this is an all-or-nothing protocol change: an old plaintext client cannot talk to
 a new mTLS listener, and a new client cannot talk to an old plaintext listener.
 A mixed old/new service set fails closed, so every mesh service must run the
 same mTLS-capable image set.
@@ -344,8 +374,9 @@ same mTLS-capable image set.
    For Compose with the normal environment file:
    `docker compose --env-file .env.local up -d --force-recreate application image-processor bot dashboard`
 4. Verify `http://127.0.0.1:12001/health/ready` and
-   `http://127.0.0.1:13001/health/ready` inside the containers, then verify one
-   Bot and one Dashboard gRPC call.
+   `http://127.0.0.1:13001/health/ready` inside the containers, then verify real gRPC calls to both listeners,
+   including an Application request that calls ImageProcessor. The loopback
+   health checks do not exercise TLS or caller authorization.
 
 Rollback is the reverse coordinated change: restore the previous Compose
 manifest (or a tested equivalent), the previous image tags, the previous image
@@ -369,9 +400,9 @@ existing connections.
 ## Validation
 
 The Linux fixture generates a fresh temporary ML-DSA-87 PKI, starts the real
-Kestrel helper for both servers, exercises the four deployed client/server
-pairs, and accepts both an arbitrary CA-issued client certificate and a
-cross-role client certificate. It also checks plaintext, TLS 1.2, missing
+Kestrel helper for both servers, exercises the four allowed client/server
+pairs, and rejects CA-issued clients with the wrong role, missing or unknown
+URI SANs, and multiple URI SANs. It also checks plaintext, TLS 1.2, missing
 certificate, untrusted CA, and wrong-hostname rejection, and proves that
 same-CA peers without an EKU extension are rejected in both directions: a
 server-only or no-EKU client leaf cannot call a listener, and a no-EKU server

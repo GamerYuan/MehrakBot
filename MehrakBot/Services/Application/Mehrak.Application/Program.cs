@@ -33,7 +33,7 @@ public class Program
         var mtls = MutualTlsIdentity.Load(builder.Configuration, MutualTlsUsage.Client | MutualTlsUsage.Server);
         var mtlsServer = MutualTlsServerOptions.Load(builder.Configuration);
         builder.Services.AddSingleton(mtls);
-        builder.WebHost.UseMutualTlsServer(mtls, mtlsServer);
+        builder.WebHost.UseMutualTlsServer(mtls, mtlsServer, MutualTlsListener.Application);
 
         builder.Services.Configure<S3StorageConfig>(builder.Configuration.GetSection("Storage"));
         builder.Services.Configure<RedisConfig>(options =>

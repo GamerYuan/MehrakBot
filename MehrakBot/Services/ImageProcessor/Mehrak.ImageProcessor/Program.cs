@@ -12,7 +12,7 @@ public class Program
         var mtls = MutualTlsIdentity.Load(builder.Configuration, MutualTlsUsage.Server);
         var mtlsServer = MutualTlsServerOptions.Load(builder.Configuration);
         builder.Services.AddSingleton(mtls);
-        builder.WebHost.UseMutualTlsServer(mtls, mtlsServer);
+        builder.WebHost.UseMutualTlsServer(mtls, mtlsServer, MutualTlsListener.ImageProcessor);
 
         if (builder.Environment.IsDevelopment())
         {

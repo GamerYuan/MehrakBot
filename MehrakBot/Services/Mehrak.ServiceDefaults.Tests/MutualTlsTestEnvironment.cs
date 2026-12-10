@@ -183,7 +183,15 @@ public sealed class MutualTlsTestPki : IDisposable
         return new TestCa(name, certificatePath, keyPath);
     }
 
-    public TestLeaf GetLeaf(TestCa ca, string role) => CreateLeaf(ca, role, role, "serverAuth,clientAuth");
+    public TestLeaf GetLeaf(TestCa ca, string role) => role switch
+    {
+        "bot" or "dashboard" => CreateLeaf(ca, role, role, "clientAuth",
+            callerUris: [$"urn:mehrak:service:{role}"]),
+        "application" => CreateLeaf(ca, role, role, "serverAuth,clientAuth",
+            callerUris: ["urn:mehrak:service:application"]),
+        "image-processor" => CreateLeaf(ca, role, role, "serverAuth"),
+        _ => throw new ArgumentOutOfRangeException(nameof(role), role, null)
+    };
 
     public TestLeaf AddChainToBundle(TestLeaf leaf, string chainPem)
     {
@@ -208,9 +216,9 @@ public sealed class MutualTlsTestPki : IDisposable
         string dnsName,
         string enhancedKeyUsage,
         string password = "",
-        params string[] additionalDnsNames)
+        params string[] callerUris)
     {
-        var cacheKey = $"{ca.Name}/{keyName}/{dnsName}/{enhancedKeyUsage}/{password}/{string.Join(",", additionalDnsNames)}";
+        var cacheKey = $"{ca.Name}/{keyName}/{dnsName}/{enhancedKeyUsage}/{password}/{string.Join(",", callerUris)}";
         if (m_Leaves.TryGetValue(cacheKey, out var existing))
             return existing;
 
@@ -224,9 +232,8 @@ public sealed class MutualTlsTestPki : IDisposable
             "-keyout", keyPath, "-out", csrPath,
             "-subj", $"/CN={keyName}");
 
-        var alternateNames = string.Join(",", new[] { $"DNS:{dnsName}" }
-            .Concat(additionalDnsNames.Select(name => $"DNS:{name}"))
-            .Append("IP:127.0.0.1"));
+        var alternateNames = string.Join(",", new[] { $"DNS:{dnsName}", "DNS:localhost", "IP:127.0.0.1" }
+            .Concat(callerUris.Select(uri => $"URI:{uri}")));
         var extensionLines = new List<string>
         {
             "basicConstraints=critical,CA:FALSE",

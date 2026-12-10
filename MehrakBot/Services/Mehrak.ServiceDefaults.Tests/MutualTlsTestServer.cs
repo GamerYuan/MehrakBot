@@ -54,14 +54,16 @@ internal sealed class MutualTlsTestServer : IAsyncDisposable
 
     public static Task<MutualTlsTestServer> StartAsync(
         TestLeaf leaf,
+        MutualTlsListener listener,
         IReadOnlyDictionary<string, string?>? extraSettings = null,
         string? serverUrls = null) =>
         StartAsync(leaf.Pkcs12Path, MutualTlsTestEnvironment.Pki.RootCa.CertificatePath,
-            leaf.Password, extraSettings, serverUrls);
+            listener, leaf.Password, extraSettings, serverUrls);
 
     public static async Task<MutualTlsTestServer> StartAsync(
         string certificatePath,
         string caCertificatePath,
+        MutualTlsListener listener,
         string? password = null,
         IReadOnlyDictionary<string, string?>? extraSettings = null,
         string? serverUrls = null)
@@ -99,7 +101,7 @@ internal sealed class MutualTlsTestServer : IAsyncDisposable
         {
             var serverOptions = MutualTlsServerOptions.Load(builder.Configuration);
             builder.Services.AddSingleton(identity);
-            builder.WebHost.UseMutualTlsServer(identity, serverOptions);
+            builder.WebHost.UseMutualTlsServer(identity, serverOptions, listener);
 
             var application = builder.Build();
             try
