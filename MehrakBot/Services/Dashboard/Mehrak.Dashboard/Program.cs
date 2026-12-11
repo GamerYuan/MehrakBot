@@ -1,5 +1,4 @@
 ﻿using System.Net;
-using System.Security.Cryptography.X509Certificates;
 using System.Threading.RateLimiting;
 using Mehrak.Dashboard.ReleaseNote;
 using Mehrak.Dashboard.Shared.Auth;
@@ -231,29 +230,7 @@ public class Program
             {
                 options.AllowAuthorizationCodeFlow();
 
-                if (builder.Environment.IsDevelopment())
-                {
-                    options.AddDevelopmentEncryptionCertificate()
-                        .AddDevelopmentSigningCertificate();
-                }
-                else
-                {
-                    var encryptionCertPath = builder.Configuration["Dashboard:EncryptionCertificatePath"]
-                        ?? "server-encryption-certificate.pem";
-                    var encryptionKeyPath = builder.Configuration["Dashboard:EncryptionCertificateKeyPath"]
-                        ?? "server-encryption-key.pem";
-                    var signingCertPath = builder.Configuration["Dashboard:SigningCertificatePath"]
-                        ?? "server-signing-certificate.pem";
-                    var signingKeyPath = builder.Configuration["Dashboard:SigningCertificateKeyPath"]
-                        ?? "server-signing-key.pem";
-
-                    var encryptionCert = X509Certificate2.CreateFromPemFile(encryptionCertPath, encryptionKeyPath);
-                    var signingCert = X509Certificate2.CreateFromPemFile(signingCertPath, signingKeyPath);
-
-                    options
-                        .AddEncryptionCertificate(encryptionCert)
-                        .AddSigningCertificate(signingCert);
-                }
+                DashboardOAuthStateKeys.Configure(options, builder.Configuration, builder.Environment);
 
                 var aspnetcoreBuilder = options.UseAspNetCore()
                        .EnableRedirectionEndpointPassthrough()
