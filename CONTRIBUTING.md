@@ -39,6 +39,10 @@ if you're reusing a PostgreSQL volume, use the existing database name.
 docker compose --env-file .env.local up -d
 ```
 
+Production Compose requires two Dashboard OAuth state key files. See
+[Dashboard OAuth state keys](docs/dashboard-oauth-state.md) before the first
+deployment; Aspire development needs no key setup.
+
 Once the services are running, you should see the Bot online, and you can start interacting with the Bot through slash commands
 Should you not see a newly added command or an error saying `Command is outdated` when invoking your command, press `Ctrl + R` to reload Discord and try again
 

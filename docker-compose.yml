@@ -67,11 +67,15 @@ services:
     secrets:
       - mtls-ca
       - mtls-dashboard
+      - dashboard-oauth-state-encryption-key
+      - dashboard-oauth-state-signing-key
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://*:5000
       - Dashboard__AdminDiscordId=${DASHBOARD_ADMIN_DISCORD_ID}
       - Dashboard__Origin=${DASHBOARD_ORIGIN}
+      - Dashboard__OAuthState__EncryptionKeyPath=/run/secrets/dashboard-oauth-state-encryption-key
+      - Dashboard__OAuthState__SigningKeyPath=/run/secrets/dashboard-oauth-state-signing-key
       - Discord__ClientId=${DISCORD_CLIENT_ID}
       - Discord__ClientSecret=${DISCORD_CLIENT_SECRET}
       - SeaweedFiler__BaseUrl=http://seaweed-filer:8888
@@ -91,11 +95,6 @@ services:
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
       - OTEL_SERVICE_NAME=MehrakDashboard
       - OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=Delta
-    volumes:
-      - ./certificates/server-encryption-certificate.pem:/app/server-encryption-certificate.pem:ro
-      - ./certificates/server-encryption-key.pem:/app/server-encryption-key.pem:ro
-      - ./certificates/server-signing-certificate.pem:/app/server-signing-certificate.pem:ro
-      - ./certificates/server-signing-key.pem:/app/server-signing-key.pem:ro
 
   application:
     image: ghcr.io/gameryuan/mehrakbot/mehrak-application:${VERSION:-latest}
@@ -372,6 +371,10 @@ secrets:
     file: ./MehrakBot/certificates/mtls/application.p12
   mtls-image-processor:
     file: ./MehrakBot/certificates/mtls/image-processor.p12
+  dashboard-oauth-state-encryption-key:
+    file: ${DASHBOARD_OAUTH_STATE_ENCRYPTION_KEY_FILE:-./MehrakBot/certificates/dashboard-oauth-state-encryption.key}
+  dashboard-oauth-state-signing-key:
+    file: ${DASHBOARD_OAUTH_STATE_SIGNING_KEY_FILE:-./MehrakBot/certificates/dashboard-oauth-state-signing.key}
 
 volumes:
   pgdata:
