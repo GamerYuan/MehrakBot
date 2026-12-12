@@ -106,15 +106,8 @@ public class GenshinCharListApplicationService : BaseAttachmentApplicationServic
         var charResponse = await primaryTask!;
 
         if (!charResponse.IsSuccess)
-        {
-            if (charResponse.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(charResponse.ErrorMessage ?? "Cancelled");
-            if (charResponse.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout, CommandErrorTarget.CharacterList);
-            Logger.LogError(LogMessage.ApiError, "CharList", context.UserId, gameUid, charResponse);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.CharacterList);
-        }
+            return HandleApiFailure(charResponse.Error, context.UserId, gameUid, "CharList",
+                CommandErrorTarget.CharacterList, includeTargetOnTimeout: true);
 
         var characterList = charResponse.Data.ToList();
         _ = m_CharacterCache.UpsertCharacters(Game.Genshin,

@@ -10,7 +10,6 @@ using Mehrak.Domain.Card;
 using Mehrak.Domain.Command.Models;
 using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
-using Mehrak.Domain.Shared.Models;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.Shared.Utility;
 using Mehrak.Domain.User.Models;
@@ -61,15 +60,8 @@ internal class ZzzDefenseApplicationService : BaseAttachmentApplicationService
         var gameUid = profile.GameUid;
 
         if (!defenseResponse.IsSuccess)
-        {
-            if (defenseResponse.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(defenseResponse.ErrorMessage ?? "Cancelled");
-            if (defenseResponse.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout);
-            Logger.LogError(LogMessage.ApiError, "Defense", context.UserId, gameUid, defenseResponse);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.ShiyuDefense);
-        }
+            return HandleApiFailure(defenseResponse.Error, context.UserId, gameUid, "Defense",
+                CommandErrorTarget.ShiyuDefense);
 
         var outcome = defenseResponse.Data;
 

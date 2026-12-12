@@ -99,15 +99,8 @@ internal class ZzzCharacterApplicationService : BaseAttachmentApplicationService
         var gameUid = profile.GameUid;
 
         if (!charResponse.IsSuccess)
-        {
-            if (charResponse.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(charResponse.ErrorMessage ?? "Cancelled");
-            if (charResponse.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout, CommandErrorTarget.CharacterList);
-            Logger.LogError(LogMessage.ApiError, "Character List", context.UserId, gameUid, charResponse);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.CharacterList);
-        }
+            return HandleApiFailure(charResponse.Error, context.UserId, gameUid, "Character List",
+                CommandErrorTarget.CharacterList, includeTargetOnTimeout: true);
 
         var characters = charResponse.Data;
         _ = m_CharacterCacheService.UpsertCharacters(Game.ZenlessZoneZero,
@@ -137,15 +130,8 @@ internal class ZzzCharacterApplicationService : BaseAttachmentApplicationService
                 context.LToken, gameUid, region, character.Id!), cancellationToken);
 
         if (!response.IsSuccess)
-        {
-            if (response.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(response.ErrorMessage ?? "Cancelled");
-            if (response.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout, CommandErrorTarget.CharacterData);
-            Logger.LogError(LogMessage.ApiError, "Character", context.UserId, gameUid, response);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.CharacterData);
-        }
+            return HandleApiFailure(response.Error, context.UserId, gameUid, "Character",
+                CommandErrorTarget.CharacterData, includeTargetOnTimeout: true);
 
         var characterData = response.Data;
         var charInfo = characterData.AvatarList[0];

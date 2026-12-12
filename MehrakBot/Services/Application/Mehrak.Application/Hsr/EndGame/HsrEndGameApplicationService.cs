@@ -11,7 +11,6 @@ using Mehrak.Domain.Card;
 using Mehrak.Domain.Command.Models;
 using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
-using Mehrak.Domain.Shared.Models;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.Shared.Utility;
 using Mehrak.Domain.User.Models;
@@ -76,16 +75,10 @@ public class HsrEndGameApplicationService : BaseAttachmentApplicationService
                     mode), cancellationToken),
             cancellationToken);
         if (!challengeResponse.IsSuccess)
-        {
-            if (challengeResponse.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(challengeResponse.ErrorMessage ?? "Cancelled");
-            if (challengeResponse.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout);
-            Logger.LogError(LogMessage.ApiError, mode.GetString(), context.UserId, profile.GameUid,
-                challengeResponse);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, mode == HsrEndGameMode.PureFiction ? CommandErrorTarget.PureFiction : CommandErrorTarget.ApocalypticShadow);
-        }
+            return HandleApiFailure(challengeResponse.Error, context.UserId, profile.GameUid, mode.GetString(),
+                mode == HsrEndGameMode.PureFiction
+                    ? CommandErrorTarget.PureFiction
+                    : CommandErrorTarget.ApocalypticShadow);
 
         var outcome = challengeResponse.Data;
         if (!outcome.IsAvailable)

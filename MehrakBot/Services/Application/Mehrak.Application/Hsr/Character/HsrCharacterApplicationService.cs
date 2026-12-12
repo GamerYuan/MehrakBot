@@ -107,15 +107,8 @@ public class HsrCharacterApplicationService : BaseAttachmentApplicationService
 
         var gameUid = profile.GameUid;
         if (!charResponse.IsSuccess)
-        {
-            if (charResponse.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(charResponse.ErrorMessage ?? "Cancelled");
-            if (charResponse.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout, CommandErrorTarget.CharacterData);
-            Logger.LogError(LogMessage.ApiError, "Character", context.UserId, gameUid, charResponse);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.CharacterData);
-        }
+            return HandleApiFailure(charResponse.Error, context.UserId, gameUid, "Character",
+                CommandErrorTarget.CharacterData, includeTargetOnTimeout: true);
 
         var characterList = charResponse.Data.First();
         _ = m_CharacterCacheService.UpsertCharacters(Game.HonkaiStarRail,

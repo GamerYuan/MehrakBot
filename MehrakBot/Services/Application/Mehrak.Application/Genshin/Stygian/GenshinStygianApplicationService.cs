@@ -10,7 +10,6 @@ using Mehrak.Domain.Card;
 using Mehrak.Domain.Command.Models;
 using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
-using Mehrak.Domain.Shared.Models;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.GameRole;
@@ -59,15 +58,8 @@ public class GenshinStygianApplicationService : BaseAttachmentApplicationService
 
         var gameUid = profile.GameUid;
         if (!stygianInfo.IsSuccess)
-        {
-            if (stygianInfo.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(stygianInfo.ErrorMessage ?? "Cancelled");
-            if (stygianInfo.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout);
-            Logger.LogError(LogMessage.ApiError, "Stygian", context.UserId, gameUid, stygianInfo);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.StygianOnslaught);
-        }
+            return HandleApiFailure(stygianInfo.Error, context.UserId, gameUid, "Stygian",
+                CommandErrorTarget.StygianOnslaught);
 
         var outcome = stygianInfo.Data;
         if (!outcome.IsAvailable)

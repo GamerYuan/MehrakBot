@@ -90,15 +90,8 @@ public class ZzzTowerApplicationService : BaseAttachmentApplicationService
 
         var towerResponse = towerTask!.Result;
         if (!towerResponse.IsSuccess)
-        {
-            if (towerResponse.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(towerResponse.ErrorMessage ?? "Cancelled");
-            if (towerResponse.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout);
-            Logger.LogError(LogMessage.ApiError, "Simulated Battle Trial", context.UserId, gameUid, towerResponse);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.SimulatedBattleTrial);
-        }
+            return HandleApiFailure(towerResponse.Error, context.UserId, gameUid, "Simulated Battle Trial",
+                CommandErrorTarget.SimulatedBattleTrial);
 
         var outcome = towerResponse.Data;
 
@@ -113,15 +106,8 @@ public class ZzzTowerApplicationService : BaseAttachmentApplicationService
         var characterResponse = charTask!.Result;
 
         if (!characterResponse.IsSuccess)
-        {
-            if (characterResponse.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(characterResponse.ErrorMessage ?? "Cancelled");
-            if (characterResponse.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout);
-            Logger.LogError(LogMessage.ApiError, "Character List", context.UserId, gameUid, characterResponse);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.CharacterList);
-        }
+            return HandleApiFailure(characterResponse.Error, context.UserId, gameUid, "Character List",
+                CommandErrorTarget.CharacterList);
 
         var charMap = characterResponse.Data.ToDictionary(x => x.Id, x => (x.Level, x.Rank));
 
@@ -129,7 +115,8 @@ public class ZzzTowerApplicationService : BaseAttachmentApplicationService
         {
             if (!charMap.ContainsKey(avatar.AvatarId))
             {
-                Logger.LogError(LogMessage.ApiError, "Character List", context.UserId, gameUid, characterResponse);
+                Logger.LogError("Tower avatar missing from character list for User {UserId} UID {GameUid}",
+                    context.UserId, gameUid);
                 return CommandResult.Failure(CommandFailureReason.ApiError,
                     CommandErrorCode.ApiUnavailable, CommandErrorTarget.CharacterList);
             }
