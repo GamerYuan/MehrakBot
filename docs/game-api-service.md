@@ -92,6 +92,38 @@ Do not add endpoint-specific `data`-before-retcode branches. An authentication r
 `Unauthorized`; a non-zero retcode without data is always `ExternalServerError`. Endpoint-wide availability and
 required-structure checks run only after the retcode and envelope data have been accepted.
 
+## Result and failure forwarding
+
+`Result<T>` is a closed union of exactly two cases:
+
+| Case | Carries | Meaning |
+| --- | --- | --- |
+| `ResultSuccess<T>` | Non-null `Data`, `RetCode`, optional `RequestUri` | The endpoint returned usable data; the status is always `OK` |
+| `ResultFailure` | Non-OK `StatusCode`, optional `ErrorMessage`, optional `RequestUri` | The request failed; there is no payload |
+
+`Result<T>.Success`, `Result<T>.Failure` and `Result<T>.FromCancellation` stay the construction paths. `Success`
+rejects a null payload and a non-`OK` status; `Failure` rejects `StatusCode.OK`. Branch on `IsSuccess` only: it
+narrows `Data` to non-null and `Error` to a non-null typed `ResultFailure`. The projections `Data`, `StatusCode`,
+`ErrorMessage`, `RetCode` and `RequestUri` keep the flat shape callers already use; `Data` is `default` on failure and
+`RetCode` exists only on success.
+
+Forward a failure by returning the typed case instead of copying its fields:
+
+```csharp
+if (!envelope.IsSuccess)
+    return envelope.Error;
+```
+
+The implicit union conversion makes that valid for any target payload type, so a `Result<EnvelopeDto>` failure can be
+returned as a `Result<Dto>` failure. Do not rebuild it with `Result<T>.Failure(envelope.StatusCode, ...)`: the same
+`ResultFailure` instance keeps the original status, message and URI.
+
+An uninitialized result (`default`) holds neither case: its union value is null, so it does not match
+`ResultFailure`. The projections fail closed instead of reporting a stored failure — `IsSuccess` is false,
+`StatusCode` is `BotError`, `Error` returns a synthesized `BotError` failure, and `Data`, `ErrorMessage`, `RetCode`
+and `RequestUri` stay default or null. Never use `default` as an outcome; read the projections instead of matching
+the union case type.
+
 ## Where endpoint behavior goes
 
 | Concern | Where |

@@ -11,7 +11,6 @@ using Mehrak.Domain.Character;
 using Mehrak.Domain.Command.Models;
 using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
-using Mehrak.Domain.Shared.Models;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.GameRole;
@@ -65,15 +64,8 @@ public class HsrCharListApplicationService : BaseAttachmentApplicationService
 
         var gameUid = profile.GameUid;
         if (!charResponse.IsSuccess)
-        {
-            if (charResponse.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(charResponse.ErrorMessage ?? "Cancelled");
-            if (charResponse.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout, CommandErrorTarget.CharacterList);
-            Logger.LogError(LogMessage.ApiError, "CharList", context.UserId, gameUid, charResponse);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.CharacterList);
-        }
+            return HandleApiFailure(charResponse.Error, context.UserId, gameUid, "CharList",
+                CommandErrorTarget.CharacterList, includeTargetOnTimeout: true);
 
         var characterList = charResponse.Data.FirstOrDefault()?.AvatarList ?? [];
         _ = m_CharacterCache.UpsertCharacters(Game.HonkaiStarRail,

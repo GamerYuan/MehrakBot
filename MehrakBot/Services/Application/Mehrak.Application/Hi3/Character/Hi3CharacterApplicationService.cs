@@ -11,7 +11,6 @@ using Mehrak.Domain.Character.Models;
 using Mehrak.Domain.Command.Models;
 using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
-using Mehrak.Domain.Shared.Models;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.GameRole;
@@ -74,15 +73,8 @@ internal class Hi3CharacterApplicationService : BaseAttachmentApplicationService
             cancellationToken);
 
         if (!charResult.IsSuccess)
-        {
-            if (charResult.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(charResult.ErrorMessage ?? "Cancelled");
-            if (charResult.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout, CommandErrorTarget.CharacterData);
-            Logger.LogError(LogMessage.ApiError, "Character", context.UserId, profile.GameUid, charResult);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.CharacterData);
-        }
+            return HandleApiFailure(charResult.Error, context.UserId, profile.GameUid, "Character",
+                CommandErrorTarget.CharacterData, includeTargetOnTimeout: true);
 
         var characterList = charResult.Data.ToList();
         _ = m_CharacterCacheService.UpsertCharacters(Game.HonkaiImpact3,

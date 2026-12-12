@@ -2,10 +2,8 @@
 
 using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Services;
-using Mehrak.Application.Shared.Utility;
 using Mehrak.Domain.Command.Models;
 using Mehrak.Domain.Shared.Enums;
-using Mehrak.Domain.Shared.Models;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.GameRole;
@@ -46,15 +44,8 @@ internal class ZzzRealTimeNotesApplicationService : BaseApplicationService
         var gameUid = profile.GameUid;
 
         if (!notesResult.IsSuccess)
-        {
-            if (notesResult.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(notesResult.ErrorMessage ?? "Cancelled");
-            if (notesResult.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout);
-            Logger.LogError(LogMessage.ApiError, "Notes", context.UserId, gameUid, notesResult);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.RealTimeNotes);
-        }
+            return HandleApiFailure(notesResult.Error, context.UserId, gameUid, "Notes",
+                CommandErrorTarget.RealTimeNotes);
 
         var notesData = notesResult.Data;
 
