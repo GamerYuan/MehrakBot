@@ -15,7 +15,7 @@
           <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
           <PrivateAssets>all</PrivateAssets>
         </PackageReference>
-        <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
+        <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
         <PackageReference Include="Microsoft.Extensions.Localization" Version="11.0.0" />
         <PackageReference Include="NetCord" Version="1.0.0-beta.30" />
         <PackageReference Include="NetCord.Hosting" Version="1.0.0-beta.30" />

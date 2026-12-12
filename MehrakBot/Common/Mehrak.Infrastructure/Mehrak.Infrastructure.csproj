@@ -18,13 +18,14 @@
         <PackageReference Include="Microsoft.Extensions.Caching.Abstractions" Version="11.0.0" />
         <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="11.0.0" />
         <PackageReference Include="Microsoft.Extensions.Configuration" Version="11.0.0" />
-        <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="11.0.0" />
-        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.0" />
+        <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.1" />
         <PackageReference Include="Microsoft.Extensions.Logging" Version="11.0.0" />
-        <PackageReference Include="Microsoft.Extensions.Options" Version="11.0.0" />
+        <PackageReference Include="Microsoft.Extensions.Options" Version="11.0.1" />
         <PackageReference Include="Npgsql" Version="10.0.3" />
         <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
         <PackageReference Include="OpenIddict.EntityFrameworkCore" Version="7.8.0" />
+        <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
         <PackageReference Include="prometheus-net.AspNetCore" Version="8.2.1" />
         <PackageReference Include="StackExchange.Redis" Version="3.4.31" />
     </ItemGroup>
