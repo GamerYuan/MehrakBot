@@ -77,7 +77,7 @@ public class DailyCheckInApiService : IApiService<CheckInStatus, CheckInApiConte
                 m_HttpClientFactory, m_Logger, scope.Token, HoYoLabRetcodes.AccountAuth);
 
             if (!envelope.IsSuccess)
-                return Result<CheckInStatus>.Failure(envelope.StatusCode, envelope.ErrorMessage, envelope.RequestUri);
+                return envelope.Error;
 
             var json = envelope.Data;
 

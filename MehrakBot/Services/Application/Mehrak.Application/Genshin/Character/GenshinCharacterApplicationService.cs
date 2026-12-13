@@ -113,16 +113,8 @@ internal class GenshinCharacterApplicationService : BaseAttachmentApplicationSer
         var gameUid = profile.GameUid;
 
         if (!charListResult.IsSuccess)
-        {
-            if (charListResult.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(charListResult.ErrorMessage ?? "Cancelled");
-            if (charListResult.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout, CommandErrorTarget.CharacterList);
-            Logger.LogError(LogMessage.ApiError, "Character List", context.UserId, profile.GameUid,
-                charListResult);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.CharacterList);
-        }
+            return HandleApiFailure(charListResult.Error, context.UserId, profile.GameUid, "Character List",
+                CommandErrorTarget.CharacterList, includeTargetOnTimeout: true);
 
         var characters = charListResult.Data;
         _ = m_CharacterCacheService.UpsertCharacters(Game.Genshin,

@@ -190,7 +190,7 @@ internal static class HoYoLabApi
         var envelope = await SendEnvelopeAsync<T>(request, credentials, httpClientFactory, logger,
             cancellationToken, policy.AuthRetcode);
         if (!envelope.IsSuccess)
-            return Result<T>.Failure(envelope.StatusCode, envelope.ErrorMessage, envelope.RequestUri);
+            return envelope.Error;
 
         return MapEnvelope(envelope.Data, request, policy, logger, credentials.UserId);
     }
@@ -206,7 +206,7 @@ internal static class HoYoLabApi
     {
         var mapped = await ExecuteAsync(request, policy, credentials, httpClientFactory, logger, cancellationToken);
         if (!mapped.IsSuccess)
-            return Result<TResult>.Failure(mapped.StatusCode, mapped.ErrorMessage, mapped.RequestUri);
+            return mapped.Error;
 
         return await map(mapped.Data);
     }

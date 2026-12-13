@@ -95,15 +95,8 @@ public class ZzzCharListApplicationService : BaseAttachmentApplicationService
 
         var charResponse = charTask!.Result;
         if (!charResponse.IsSuccess)
-        {
-            if (charResponse.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(charResponse.ErrorMessage ?? "Cancelled");
-            if (charResponse.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout, CommandErrorTarget.CharacterList);
-            Logger.LogError(LogMessage.ApiError, "Character List", context.UserId, gameUid, charResponse);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.CharacterList);
-        }
+            return HandleApiFailure(charResponse.Error, context.UserId, gameUid, "Character List",
+                CommandErrorTarget.CharacterList, includeTargetOnTimeout: true);
 
         var characters = charResponse.Data;
         _ = m_CharacterCacheService.UpsertCharacters(Game.ZenlessZoneZero,
@@ -111,15 +104,8 @@ public class ZzzCharListApplicationService : BaseAttachmentApplicationService
 
         var buddyResponse = buddyApiTask!.Result;
         if (!buddyResponse.IsSuccess)
-        {
-            if (buddyResponse.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(buddyResponse.ErrorMessage ?? "Cancelled");
-            if (buddyResponse.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout, CommandErrorTarget.BangbooList);
-            Logger.LogError(LogMessage.ApiError, "Bangboo List", context.UserId, gameUid, buddyResponse);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.BangbooList);
-        }
+            return HandleApiFailure(buddyResponse.Error, context.UserId, gameUid, "Bangboo List",
+                CommandErrorTarget.BangbooList, includeTargetOnTimeout: true);
 
         var buddies = buddyResponse.Data;
 

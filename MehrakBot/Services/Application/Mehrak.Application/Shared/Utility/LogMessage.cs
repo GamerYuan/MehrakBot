@@ -4,7 +4,9 @@ internal static class LogMessage
 {
     public const string UnknownError = "Failed to process {Command} for User {UserId}. Error: {ErrorMessage}";
 
-    public const string ApiError = "Failed to fetch {DataType} for User {UserId}, UID {GameUid}. Result: {@Result}";
+    public const string ApiError = "Failed to fetch {DataType} for User {UserId}, UID {GameUid}. Result: {Result}";
+
+    public const string ApiFailure = ApiError + ". Request URI: {RequestUri}. Error: {ErrorMessage}";
 
     public const string InvalidLogin = "Invalid Ltuid or LToken for User {UserId}";
 

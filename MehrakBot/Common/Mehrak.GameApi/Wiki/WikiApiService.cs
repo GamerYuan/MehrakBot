@@ -63,7 +63,7 @@ public class WikiApiService : IApiService<JsonNode, WikiApiContext>
                 m_HttpClientFactory, m_Logger, scope.Token);
 
             if (!result.IsSuccess)
-                return Result<JsonNode>.Failure(result.StatusCode, result.ErrorMessage, result.RequestUri);
+                return result.Error;
 
             var json = result.Data;
             if (!HoYoLabApi.TryReadRetcode(json, out var retcode))

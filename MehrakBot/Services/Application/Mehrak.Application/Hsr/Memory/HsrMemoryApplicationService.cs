@@ -9,7 +9,6 @@ using Mehrak.Domain.Card;
 using Mehrak.Domain.Command.Models;
 using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
-using Mehrak.Domain.Shared.Models;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.Shared.Utility;
 using Mehrak.Domain.User.Models;
@@ -59,15 +58,8 @@ internal class HsrMemoryApplicationService : BaseAttachmentApplicationService
 
         var gameUid = profile.GameUid;
         if (!memoryResult.IsSuccess)
-        {
-            if (memoryResult.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(memoryResult.ErrorMessage ?? "Cancelled");
-            if (memoryResult.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout);
-            Logger.LogError(LogMessage.ApiError, "Memory of Chaos", context.UserId, gameUid, memoryResult);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.MemoryOfChaos);
-        }
+            return HandleApiFailure(memoryResult.Error, context.UserId, gameUid, "Memory of Chaos",
+                CommandErrorTarget.MemoryOfChaos);
 
         var outcome = memoryResult.Data;
 

@@ -141,7 +141,11 @@ public class GenshinTheaterApplicationService : BaseAttachmentApplicationService
                 throw new OperationCanceledException(charListResponse.ErrorMessage ?? "Cancelled");
             if (charListResponse.StatusCode == StatusCode.Timeout)
                 return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout);
-            Logger.LogError(LogMessage.ApiError, "CharList", context.UserId, gameUid, charListResponse);
+            if (charListResponse.IsSuccess)
+                Logger.LogError("Theater character list was empty for User {UserId} UID {GameUid}",
+                    context.UserId, gameUid);
+            else
+                Logger.LogError(LogMessage.ApiError, "CharList", context.UserId, gameUid, charListResponse);
             return CommandResult.Failure(CommandFailureReason.ApiError,
                 CommandErrorCode.ApiUnavailable, CommandErrorTarget.CharacterList);
         }

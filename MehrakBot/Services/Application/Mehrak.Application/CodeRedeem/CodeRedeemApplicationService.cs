@@ -131,8 +131,8 @@ public class CodeRedeemApplicationService : BaseApplicationService
             }
             else
             {
-                Logger.LogError("Failed to redeem code {Code} for user {UserId} Result {@Result}", code,
-                    context.UserId, response);
+                Logger.LogError("Failed to redeem code for user {UserId} Result {StatusCode}",
+                    context.UserId, response.StatusCode);
                 items.Add(RedemptionItem.Failed(code, new(
                     response.StatusCode == StatusCode.Unauthorized ? CommandErrorCode.AuthenticationRequired : CommandErrorCode.ApiUnavailable,
                     CommandErrorTarget.CodeRedemption)));
