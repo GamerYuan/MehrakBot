@@ -312,6 +312,9 @@ the repository's 10.0.9 extensions packages). `ErasingRedactor.Instance` is used
   validation, success, cache, auth, shared, local-catch and exception events. The field stays visible as
   `<redacted>`; ordinary game ids/levels and the validated `entry_page_id` remain visible.
 * `Result.RequestUri` and the wire URI keep the full unredacted value; redaction applies only to log fields.
+* Application's `HandleApiFailure` logs the sanitized endpoint as `RequestUri` (no query parameters) and the
+  bounded, single-line bot-owned failure copy as `ErrorMessage`. Messages resembling URLs, query strings or
+  credentials are replaced with `<redacted>`. Never pass raw upstream or exception text as failure copy.
 
 ### Response failure diagnostics
 

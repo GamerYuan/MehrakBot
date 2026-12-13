@@ -11,6 +11,7 @@ using Mehrak.Domain.Shared.Models;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.GameRole;
+using Mehrak.GameApi.Shared;
 using Mehrak.Infrastructure.User;
 using Mehrak.Infrastructure.User.Models;
 using Microsoft.EntityFrameworkCore;
@@ -179,8 +180,8 @@ public abstract class BaseApplicationService : IApplicationService
 
     /// <summary>
     /// Maps a failed API result to a command result: cancellation is rethrown for the caller's base catch, a timeout
-    /// returns a timeout (optionally naming the caller's target), and any other status is logged once as a scalar code
-    /// and reported as an unavailable API.
+    /// returns a timeout (optionally naming the caller's target), and other failures are logged with sanitized
+    /// diagnostics and reported as an unavailable API.
     /// </summary>
     protected CommandResult HandleApiFailure(ResultFailure failure, ulong userId, string gameUid, string dataType,
         CommandErrorTarget target, bool includeTargetOnTimeout = false)
@@ -194,7 +195,8 @@ public abstract class BaseApplicationService : IApplicationService
                 ? CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout, target)
                 : CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout);
 
-        Logger.LogError(LogMessage.ApiError, dataType, userId, gameUid, failure.StatusCode.ToString());
+        Logger.LogError(LogMessage.ApiFailure, dataType, userId, gameUid, failure.StatusCode.ToString(),
+            GameApiLog.Endpoint(failure.RequestUri), GameApiLog.FailureMessage(failure.ErrorMessage));
         return CommandResult.Failure(CommandFailureReason.ApiError, CommandErrorCode.ApiUnavailable, target);
     }
 }

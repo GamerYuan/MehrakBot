@@ -6,6 +6,8 @@ internal static class LogMessage
 
     public const string ApiError = "Failed to fetch {DataType} for User {UserId}, UID {GameUid}. Result: {Result}";
 
+    public const string ApiFailure = ApiError + ". Request URI: {RequestUri}. Error: {ErrorMessage}";
+
     public const string InvalidLogin = "Invalid Ltuid or LToken for User {UserId}";
 
     public const string CardGenStartInfo = "Start generating {CardType} Card for User {UserId}";

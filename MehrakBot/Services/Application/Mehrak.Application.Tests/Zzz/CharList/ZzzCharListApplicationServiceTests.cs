@@ -64,8 +64,11 @@ public class ZzzCharListApplicationServiceTests
         }
     }
 
-    [Test]
-    public async Task ExecuteAsync_CharacterListApiError_ReturnsApiError()
+    [TestCase("Failed to retrieve character list data", "Failed to retrieve character list data")]
+    [TestCase("Failed at https://example.invalid/?token=CANARY", "<redacted>")]
+    [TestCase("Authorization: Bearer CANARY", "<redacted>")]
+    [TestCase(null, "<unavailable>")]
+    public async Task ExecuteAsync_CharacterListApiError_ReturnsApiError(string? message, string expectedMessage)
     {
         // Arrange
         var (service, characterApiMock, _, _, _, _, _, gameRoleApiMock, _) = SetupMocks();
@@ -75,7 +78,7 @@ public class ZzzCharListApplicationServiceTests
 
         characterApiMock.Setup(x => x.GetAllCharactersAsync(It.IsAny<CharacterApiContext>()))
             .ReturnsAsync(Result<IEnumerable<ZzzBasicAvatarData>>.Failure(StatusCode.ExternalServerError,
-                "upstream payload", "https://api.example.invalid/secret"));
+                message, "https://user:CANARY@api.example.invalid/characters?uid=CANARY&token=CANARY#CANARY"));
 
         var context = CreateContext(1, 1ul, "test", ("server", Server.Asia.ToString()));
 
@@ -90,15 +93,18 @@ public class ZzzCharListApplicationServiceTests
             Assert.That(result.Error!.Target, Is.EqualTo(CommandErrorTarget.CharacterList));
         }
 
-        m_LoggerMock.Verify(x => x.Log(
-                LogLevel.Error,
-                It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((state, _) => state!.ToString() ==
-                    "Failed to fetch Character List for User 1, UID 1000000000. Result: ExternalServerError"),
-                It.IsAny<Exception?>(),
-                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
-            Times.Once);
-        VerifyErrorLogCount(Times.Exactly(1));
+        var log = m_LoggerMock.Invocations.Single(x => x.Method.Name == nameof(ILogger.Log)
+            && x.Arguments[0] is LogLevel.Error);
+        var state = (IEnumerable<KeyValuePair<string, object?>>)log.Arguments[2]!;
+        var fields = state.ToDictionary();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(fields["Result"], Is.EqualTo(nameof(StatusCode.ExternalServerError)));
+            Assert.That(fields["RequestUri"], Is.EqualTo("https://api.example.invalid/characters"));
+            Assert.That(fields["ErrorMessage"], Is.EqualTo(expectedMessage));
+            Assert.That(state.ToString(), Does.Contain("Failed to fetch Character List for User 1, UID 1000000000"));
+            Assert.That(state.ToString(), Does.Not.Contain("CANARY"));
+        }
     }
 
     [TestCase(false, CommandErrorTarget.CharacterList)]

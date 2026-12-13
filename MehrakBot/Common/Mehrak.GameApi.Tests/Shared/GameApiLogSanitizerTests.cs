@@ -63,6 +63,22 @@ public class GameApiLogSanitizerTests
         }
     }
 
+    [TestCase("token=CANARY")]
+    [TestCase("uid%3DCANARY")]
+    [TestCase("bEaReR\tCANARY")]
+    public void FailureMessage_OmitsPotentialCredentials(string message)
+    {
+        Assert.That(GameApiLog.FailureMessage(message), Is.EqualTo(GameApiLog.RedactedMarker));
+    }
+
+    [Test]
+    public void FailureMessage_RestrictsDiagnosticsToOneBoundedLine()
+    {
+        var message = "Failed\r\n" + new string('x', 300);
+        Assert.That(GameApiLog.FailureMessage(message),
+            Is.EqualTo("Failed  " + new string('x', 248) + GameApiLog.TruncatedMarker));
+    }
+
     [Test]
     public void SafeQueryParameters_RetainsOnlyValidatedUniqueEntryPageId()
     {

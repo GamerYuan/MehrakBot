@@ -55,6 +55,22 @@ internal static class GameApiLog
     }
 
     /// <summary>
+    /// Accepts bot-owned failure copy only. Suppress the whole message if it resembles a URI, query or
+    /// credential rather than trying to redact individual values from free text.
+    /// </summary>
+    public static string FailureMessage(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+            return UnavailableMarker;
+
+        if (message.AsSpan().ContainsAny(":/\\?&=#%@") ||
+            message.Contains("Bearer", StringComparison.OrdinalIgnoreCase))
+            return RedactedMarker;
+
+        return Text(message);
+    }
+
+    /// <summary>
     /// Returns the only query value that is safe to retain, <c>entry_page_id</c>, and only when the raw value is
     /// unique and consists of 1 to 12 ASCII digits. Every other query name and value is unavailable.
     /// </summary>
