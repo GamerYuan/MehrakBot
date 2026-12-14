@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Services;
 using Mehrak.Application.Tests.TestUtils;
+using Mehrak.Application.Zzz;
 using Mehrak.Application.Zzz.Character;
 using Mehrak.Domain.Cache;
 using Mehrak.Domain.Card;
@@ -41,6 +42,7 @@ namespace Mehrak.Application.Tests.Zzz.Character;
 [FixtureLifeCycle(LifeCycle.InstancePerTestCase)]
 public class ZzzCharacterApplicationServiceTests
 {
+    private static readonly ZzzMetadataProvider Metadata = new();
     private TestDbContextFactory m_DbFactory = null!;
     private Mock<IPortraitMatcher> m_PortraitMatcherMock = null!;
     private Mock<IImageFetcher> m_ImageFetcherMock = null!;
@@ -726,7 +728,7 @@ public class ZzzCharacterApplicationServiceTests
         var result = await service.ExecuteAsync(context);
 
         var activePortrait = new ActivePortrait(portraitKey, uploadId, portraitConfig);
-        var expectedCustomName = AttachmentNameBuilder.BuildName("zzz", "character", "v1", fullCharData, profile,
+        var expectedCustomName = AttachmentNameBuilder.BuildName("zzz", "character", $"v2:{Metadata.Fingerprint}", fullCharData, profile,
             new
             {
                 Server = Server.Asia,
@@ -734,7 +736,7 @@ public class ZzzCharacterApplicationServiceTests
                 StockConfig = (CharacterPortraitConfig?)null,
                 PortraitSubId = 8888
             });
-        var stockName = AttachmentNameBuilder.BuildName("zzz", "character", "v1", fullCharData, profile,
+        var stockName = AttachmentNameBuilder.BuildName("zzz", "character", $"v2:{Metadata.Fingerprint}", fullCharData, profile,
             new
             {
                 Server = Server.Asia,
@@ -1550,6 +1552,7 @@ public class ZzzCharacterApplicationServiceTests
         m_UserPortraitServiceMock = userPortraitServiceMock;
 
         var service = new ZzzCharacterApplicationService(
+            Metadata,
             cardServiceMock.Object,
             imageUpdaterMock.Object,
             imageRepositoryMock.Object,
@@ -1585,6 +1588,7 @@ public class ZzzCharacterApplicationServiceTests
     {
         // Use real card service with MongoTestHelper for image repository
         var cardService = new ZzzCharacterCardService(
+            Metadata,
             S3TestHelper.Instance.ImageRepository,
             Mock.Of<ILogger<ZzzCharacterCardService>>(),
             Mock.Of<IApplicationMetrics>());
@@ -1625,6 +1629,7 @@ public class ZzzCharacterApplicationServiceTests
         var userContext = m_DbFactory.CreateDbContext<UserDbContext>();
 
         var service = new ZzzCharacterApplicationService(
+            Metadata,
             cardService,
             imageUpdaterService,
             imageRepositoryMock.Object,
@@ -1655,6 +1660,7 @@ public class ZzzCharacterApplicationServiceTests
     {
         // Use all real services - no mocks
         var cardService = new ZzzCharacterCardService(
+            Metadata,
             S3TestHelper.Instance.ImageRepository,
             Mock.Of<ILogger<ZzzCharacterCardService>>(),
             Mock.Of<IApplicationMetrics>());
@@ -1722,6 +1728,7 @@ public class ZzzCharacterApplicationServiceTests
         var userContext = m_DbFactory.CreateDbContext<UserDbContext>();
 
         var service = new ZzzCharacterApplicationService(
+            Metadata,
             cardService,
             imageUpdaterService,
             S3TestHelper.Instance.ImageRepository,

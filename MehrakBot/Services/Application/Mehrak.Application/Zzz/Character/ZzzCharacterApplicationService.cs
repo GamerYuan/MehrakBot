@@ -31,6 +31,7 @@ namespace Mehrak.Application.Zzz.Character;
 
 internal class ZzzCharacterApplicationService : BaseAttachmentApplicationService
 {
+    private readonly string m_RendererVersion;
     private readonly ICardService<ZzzFullAvatarData> m_CardService;
     private readonly IImageUpdaterService m_ImageUpdaterService;
     private readonly IImageRepository m_ImageRepository;
@@ -49,6 +50,7 @@ internal class ZzzCharacterApplicationService : BaseAttachmentApplicationService
     protected override string CommandName => "ZZZ Character";
     protected override string CardName => "Character";
     public ZzzCharacterApplicationService(
+        ZzzMetadataProvider metadata,
         ICardService<ZzzFullAvatarData> cardService,
         IImageUpdaterService imageUpdaterService,
         IImageRepository imageRepository,
@@ -68,6 +70,7 @@ internal class ZzzCharacterApplicationService : BaseAttachmentApplicationService
         ILogger<ZzzCharacterApplicationService> logger)
         : base(gameRoleApi, userContext, attachmentStorageService, logger)
     {
+        m_RendererVersion = $"v2:{metadata.Fingerprint}";
         m_CardService = cardService;
         m_ImageUpdaterService = imageUpdaterService;
         m_ImageRepository = imageRepository;
@@ -168,7 +171,7 @@ internal class ZzzCharacterApplicationService : BaseAttachmentApplicationService
             : null;
         var stockConfig = await (stockConfigTask ?? Task.FromResult<CharacterPortraitConfig?>(null));
         var initialPortraitSubId = portraitSubId;
-        var fileName = GetCardFileName("zzz", "character", "v1", characterData, profile,
+        var fileName = GetCardFileName("zzz", "character", m_RendererVersion, characterData, profile,
             new
             {
                 Server = server,
@@ -319,7 +322,7 @@ internal class ZzzCharacterApplicationService : BaseAttachmentApplicationService
                     Game.ZenlessZoneZero, charInfo.Id, portraitSubId);
             }
 
-            fileName = GetCardFileName("zzz", "character", "v1", characterData, profile,
+            fileName = GetCardFileName("zzz", "character", m_RendererVersion, characterData, profile,
                 new
                 {
                     Server = server,
@@ -350,7 +353,7 @@ internal class ZzzCharacterApplicationService : BaseAttachmentApplicationService
 
         if (resolution.UsedStockFallback)
         {
-            fileName = GetCardFileName("zzz", "character", "v1", characterData, profile,
+            fileName = GetCardFileName("zzz", "character", m_RendererVersion, characterData, profile,
                 new { Server = server, Portrait = resolution.Config, StockConfig = resolution.Config, PortraitSubId = portraitSubId });
 
             if (await AttachmentExistsAsync(fileName, cancellationToken))
