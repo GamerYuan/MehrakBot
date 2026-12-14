@@ -1,5 +1,6 @@
 ﻿using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Tests.TestUtils;
+using Mehrak.Application.Zzz;
 using Mehrak.Application.Zzz.CharList;
 using Mehrak.Domain.Card;
 using Mehrak.Domain.Character;
@@ -26,6 +27,7 @@ namespace Mehrak.Application.Tests.Zzz.CharList;
 [FixtureLifeCycle(LifeCycle.InstancePerTestCase)]
 public class ZzzCharListApplicationServiceTests
 {
+    private static readonly ZzzMetadataProvider Metadata = new();
     private TestDbContextFactory m_DbFactory = null!;
     private Mock<ILogger<ZzzCharListApplicationService>> m_LoggerMock = null!;
 
@@ -406,6 +408,7 @@ public class ZzzCharListApplicationServiceTests
             .ReturnsAsync(false);
 
         var service = new ZzzCharListApplicationService(
+            Metadata,
             cardServiceMock.Object,
             imageUpdaterMock.Object,
             characterApiMock.Object,

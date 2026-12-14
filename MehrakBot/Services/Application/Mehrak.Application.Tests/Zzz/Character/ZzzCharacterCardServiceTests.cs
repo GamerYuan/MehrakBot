@@ -4,6 +4,7 @@ using System.Text.Json;
 using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Services.Types;
 using Mehrak.Application.Tests.TestUtils;
+using Mehrak.Application.Zzz;
 using Mehrak.Application.Zzz.Character;
 using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.User.Models;
@@ -18,6 +19,7 @@ namespace Mehrak.Application.Tests.Zzz.Character;
 [Parallelizable(ParallelScope.Fixtures)]
 public class ZzzCharacterCardServiceTests
 {
+    private static readonly ZzzMetadataProvider Metadata = new();
     private static string TestDataPath => Path.Combine(AppContext.BaseDirectory, "TestData", "Zzz");
 
     private ZzzCharacterCardService m_Service;
@@ -30,6 +32,7 @@ public class ZzzCharacterCardServiceTests
     public async Task Setup()
     {
         m_Service = new ZzzCharacterCardService(
+            Metadata,
             S3TestHelper.Instance.ImageRepository,
             Mock.Of<ILogger<ZzzCharacterCardService>>(),
             CardBenchmarkMetrics.Create());
@@ -88,6 +91,7 @@ public class ZzzCharacterCardServiceTests
             PortraitServiceMockFactory.CreateSolidColorPngStream(800, 1000, (255, 0, 0));
 
         var cardService = new ZzzCharacterCardService(
+            Metadata,
             S3TestHelper.Instance.ImageRepository,
             Mock.Of<ILogger<ZzzCharacterCardService>>(),
             CardBenchmarkMetrics.Create());
@@ -138,6 +142,7 @@ public class ZzzCharacterCardServiceTests
         // Arrange - no PortraitImageStream set, simulating a failed download. The card service
         // should fall back to the stock portrait path.
         var cardService = new ZzzCharacterCardService(
+            Metadata,
             S3TestHelper.Instance.ImageRepository,
             Mock.Of<ILogger<ZzzCharacterCardService>>(),
             CardBenchmarkMetrics.Create());
@@ -187,6 +192,7 @@ public class ZzzCharacterCardServiceTests
         // Arrange - equip an outfit whose portrait is not in storage (no portrait_1261_8888.png
         // asset exists); the card service must fall back to the base portrait_1261.png.
         var cardService = new ZzzCharacterCardService(
+            Metadata,
             S3TestHelper.Instance.ImageRepository,
             Mock.Of<ILogger<ZzzCharacterCardService>>(),
             CardBenchmarkMetrics.Create());

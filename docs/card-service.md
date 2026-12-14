@@ -92,6 +92,16 @@ Both listed renderers are registered for startup initialization, and the other G
 
 Resources loaded once belong to the singleton card service. Do not add them to a request `DisposableBag`. If the service implements `IDisposable`, dispose long-lived images from `Dispose`; `GenshinArcanaCardService` is the example. A process-lifetime singleton may intentionally retain its preloaded images for the lifetime of the process.
 
+### Updating ZZZ elements and specialties
+
+Edit `Zzz/metadata.json` in the Assets submodule. Keys are positive API IDs; they need not be consecutive.
+
+- In `elements`, give each ID a display `name`, an `asset` stem and a `color` in `#RRGGBB` format. Add `Zzz/attribute_<asset>.png`. Stems use lowercase letters, digits, underscores and hyphens.
+- In `subElements`, set `name` and `asset` and add the corresponding attribute PNG. A known sub-element overrides the avatar icon, not the base element's border or roster count. An unknown sub-element falls back to the base icon.
+- In `specialties`, map the ID directly to its display name and add `Zzz/profession_<id>.png`. Stat icons remain separate (`Zzz/stats_<normalized stat>.png`).
+
+Commit the sheet and icons together, update the submodule reference, and rebuild and redeploy Application. The singleton validates the sheet and icon paths at startup. Sheet changes invalidate both character and character-list card caches. Replacing a PNG under the same key alone does not refresh object storage or invalidate cached cards.
+
 ## Resource Management
 
 `DisposableBag` is a small concurrent bag used for per-request resources. The base creates it, adds the background image, disposes it in `finally`, and tolerates exceptions from individual `Dispose` calls.
