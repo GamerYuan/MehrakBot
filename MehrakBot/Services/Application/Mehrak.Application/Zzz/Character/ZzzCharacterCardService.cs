@@ -32,6 +32,7 @@ internal class ZzzCharacterCardService : CharacterCardServiceBase<ZzzFullAvatarD
     private Dictionary<char, Image> m_RarityImages = [];
     private Dictionary<int, Image> m_WeaponStarImages = [];
 
+    private readonly ZzzMetadataProvider m_Metadata;
     private readonly Font m_ExtraLargeFont;
 
     private static readonly Color LocalBackgroundColor = Color.FromPixel(new Rgb24(25, 25, 25));
@@ -48,7 +49,8 @@ internal class ZzzCharacterCardService : CharacterCardServiceBase<ZzzFullAvatarD
         Transform = new(Matrix3x2.CreateRotation(MathF.Atan(MaskGradient)))
     };
 
-    public ZzzCharacterCardService(IImageRepository imageRepository,
+    public ZzzCharacterCardService(ZzzMetadataProvider metadata,
+        IImageRepository imageRepository,
         ILogger<ZzzCharacterCardService> logger,
         IApplicationMetrics metrics)
         : base(
@@ -58,6 +60,7 @@ internal class ZzzCharacterCardService : CharacterCardServiceBase<ZzzFullAvatarD
             metrics,
             LoadFonts("Assets/Fonts/zzz.ttf", titleSize: 64, normalSize: 40, mediumSize: 36, smallSize: 28, tinySize: 20))
     {
+        m_Metadata = metadata;
         m_ExtraLargeFont = new FontCollection()
             .Add(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets/Fonts/anton.ttf")).CreateFont(400);
     }
@@ -80,19 +83,19 @@ internal class ZzzCharacterCardService : CharacterCardServiceBase<ZzzFullAvatarD
                     string.Format(FileNameFormat.Zzz.SkillName, id), cancellationToken), cancellationToken)))
         ];
 
-        List<Task<(string x, Image)>> attributeTasks =
-        [
-            .. (await ImageRepository.ListFilesAsync("zzz/attribute_", cancellationToken)).Select(async file =>
-                (file.Replace("zzz/attribute_", "").Replace(".png", "").TrimStart(),
-                    await Image.LoadAsync(await ImageRepository.DownloadFileToStreamAsync(file, cancellationToken), cancellationToken)))
-        ];
+        var attributeTasks = m_Metadata.AttributeAssets.Select(async asset =>
+        {
+            var key = string.Format(FileNameFormat.Zzz.AttributeName, asset);
+            await using var stream = await ImageRepository.DownloadFileToStreamAsync(key, cancellationToken);
+            return (asset, await Image.LoadAsync(stream, cancellationToken));
+        }).ToList();
 
-        List<Task<(int x, Image)>> professionTasks =
-        [
-            .. Enumerable.Range(1, 7).Select(async i =>
-                (i, await Image.LoadAsync(await ImageRepository.DownloadFileToStreamAsync(
-                    string.Format(FileNameFormat.Zzz.ProfessionName, i), cancellationToken), cancellationToken)))
-        ];
+        var professionTasks = m_Metadata.Specialties.Keys.Select(async id =>
+        {
+            var key = string.Format(FileNameFormat.Zzz.ProfessionName, id);
+            await using var stream = await ImageRepository.DownloadFileToStreamAsync(key, cancellationToken);
+            return (id, await Image.LoadAsync(stream, cancellationToken));
+        }).ToList();
 
         char[] itemRarity = ['s', 'a', 'b'];
         List<Task<(char x, Image)>> rarityTasks =
@@ -226,15 +229,14 @@ internal class ZzzCharacterCardService : CharacterCardServiceBase<ZzzFullAvatarD
                         rank.Id, rank.IsUnlocked, accentColor);
                 }
 
-                DrawRotatedIconImage(canvas,
-                    new Point(710 - (int)MathF.Round(1240 * MaskGradient), 1240),
-                    m_ProfessionImages[character.AvatarProfession], accentColor);
+                if (m_ProfessionImages.TryGetValue(character.AvatarProfession, out var professionIcon))
+                    DrawRotatedIconImage(canvas,
+                        new Point(710 - (int)MathF.Round(1240 * MaskGradient), 1240), professionIcon, accentColor);
 
-                DrawRotatedIconImage(canvas,
-                    new Point(710 - (int)MathF.Round(1110 * MaskGradient), 1110),
-                    m_AttributeImages[
-                        StatUtils.GetElementNameFromId(character.ElementType, character.SubElementType)],
-                    accentColor);
+                var asset = m_Metadata.GetAttributeAsset(character.ElementType, character.SubElementType);
+                if (asset != null && m_AttributeImages.TryGetValue(asset, out var attributeIcon))
+                    DrawRotatedIconImage(canvas,
+                        new Point(710 - (int)MathF.Round(1110 * MaskGradient), 1110), attributeIcon, accentColor);
 
                 foreach (var skill in character.Skills)
                 {
