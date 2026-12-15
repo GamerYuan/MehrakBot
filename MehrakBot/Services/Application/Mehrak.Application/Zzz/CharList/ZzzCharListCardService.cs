@@ -1,5 +1,4 @@
-﻿using System.Globalization;
-using Mehrak.Application.Shared.Abstractions;
+﻿using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Renderers;
 using Mehrak.Application.Shared.Utility;
 using Mehrak.Domain.Image;
@@ -15,25 +14,10 @@ namespace Mehrak.Application.Zzz.CharList;
 
 public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvatarData>, IEnumerable<ZzzBuddyData>)>
 {
-    private static readonly List<string> AttributeNames = [
-        "physical", "fire", "ice", "electric", "ether", "frost", "auricink", "honededge"
-    ];
-
-    private static readonly Dictionary<string, Color> ElementForeground = new(StringComparer.OrdinalIgnoreCase)
-    {
-        { "Physical", Color.FromPixel(new Rgb24(255, 226, 0)) },
-        { "Fire", Color.FromPixel(new Rgb24(254, 83, 26)) },
-        { "Ice", Color.FromPixel(new Rgb24(126, 233, 232)) },
-        { "Electric", Color.FromPixel(new Rgb24(0, 145, 217)) },
-        { "Ether", Color.FromPixel(new Rgb24(122, 78, 204)) },
-    };
-
     private static readonly char[] RarityOrder = ['S', 'A'];
 
     private static readonly Color GoldBackgroundColor = Color.FromPixel(new Rgb24(183, 125, 76));
     private static readonly Color PurpleBackgroundColor = Color.FromPixel(new Rgb24(132, 104, 173));
-
-    private static readonly TextInfo TextInfo = new CultureInfo("en-US", false).TextInfo;
 
     private static readonly Color[] RarityColors =
     [
@@ -44,12 +28,14 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
         GoldBackgroundColor,
     ];
 
-    private readonly Dictionary<string, Image> m_ElementIcons = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, Image> m_SmallElementIcons = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, Image> m_ProfessionIcons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ZzzMetadataProvider m_Metadata;
+    private readonly Dictionary<string, Image> m_ElementIcons = [];
+    private readonly Dictionary<string, Image> m_SmallElementIcons = [];
+    private readonly Dictionary<int, Image> m_ProfessionIcons = [];
     private readonly Dictionary<int, Image> m_StarImages = [];
 
-    public ZzzCharListCardService(IImageRepository imageRepository,
+    public ZzzCharListCardService(ZzzMetadataProvider metadata,
+        IImageRepository imageRepository,
         ILogger<ZzzCharListCardService> logger,
         IApplicationMetrics metrics)
         : base(
@@ -59,12 +45,12 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
             metrics,
             LoadFonts("Assets/Fonts/zzz.ttf", 40f, 28f, null, null))
     {
+        m_Metadata = metadata;
     }
 
     public override async Task LoadStaticResourcesAsync(CancellationToken cancellationToken = default)
     {
-        // ponytail: parallel download — all 19 images are independent
-        var attributeTasks = AttributeNames.Select(async name =>
+        var attributeTasks = m_Metadata.AttributeAssets.Select(async name =>
         {
             await using var stream = await ImageRepository.DownloadFileToStreamAsync(
                 string.Format(FileNameFormat.Zzz.AttributeName, name), cancellationToken);
@@ -72,13 +58,13 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
             return (Key: name, Large: image.Clone(x => x.Resize(40, 0, KnownResamplers.Bicubic)), Small: image.Clone(x => x.Resize(30, 0, KnownResamplers.Bicubic)));
         }).ToList();
 
-        var professionTasks = Enumerable.Range(1, 7).Select(async professionId =>
+        var professionTasks = m_Metadata.Specialties.Keys.Select(async professionId =>
         {
             var iconName = string.Format(FileNameFormat.Zzz.ProfessionName, professionId);
             await using var stream = await ImageRepository.DownloadFileToStreamAsync(iconName, cancellationToken);
             var image = await Image.LoadAsync(stream, cancellationToken);
             image.Mutate(x => x.Resize(40, 0, KnownResamplers.Bicubic));
-            return (Key: StatUtils.GetProfessionNameFromId(professionId), Image: image);
+            return (Key: professionId, Image: image);
         }).ToList();
 
         var starTasks = Enumerable.Range(1, 5).Select(async star =>
@@ -158,13 +144,14 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
             await using var stream = await ImageRepository.DownloadFileToStreamAsync(x.ToImageName(), cancellationToken);
             var image = await Image.LoadAsync(stream, cancellationToken);
             disposables.Add(image);
+            var asset = m_Metadata.GetAttributeAsset(x.ElementType, x.SubElementType);
             return (x, new CharacterModuleData(
                 x.Name,
                 x.Level,
                 MapRarity(x.Rarity),
                 image,
                 x.Rank,
-                Icon: m_SmallElementIcons.GetValueOrDefault(StatUtils.GetElementNameFromId(x.ElementType, x.SubElementType)),
+                Icon: asset is null ? null : m_SmallElementIcons.GetValueOrDefault(asset),
                 Weapon: null));
         }).ToList();
 
@@ -205,13 +192,13 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
         var charCountByElem = charData
             .GroupBy(x => x.ElementType)
             .OrderBy(x => x.Key)
-            .Select(x => new { Element = ToTitleCase(StatUtils.GetElementNameFromId(x.Key, 0)), Count = x.Count() })
+            .Select(x => new { Element = m_Metadata.GetElement(x.Key), Count = x.Count() })
             .ToList();
 
         var charCountByProfession = charData
             .GroupBy(x => x.AvatarProfession)
             .OrderBy(x => x.Key)
-            .Select(x => new { Profession = StatUtils.GetProfessionNameFromId(x.Key), Count = x.Count() })
+            .Select(x => new { ProfessionId = x.Key, Count = x.Count() })
             .ToList();
 
         var charCountByRarity = charData
@@ -241,14 +228,19 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
 
             foreach (var entry in charCountByElem)
             {
-                var module = renderer.RenderFooterModule(entry.Element, entry.Count, ElementForeground.GetValueOrDefault(entry.Element), m_ElementIcons.GetValueOrDefault(entry.Element));
+                var element = entry.Element;
+                var icon = element is null ? null : m_ElementIcons.GetValueOrDefault(element.Asset);
+                var module = renderer.RenderFooterModule(element?.Name ?? "Unknown", entry.Count,
+                    element?.Color ?? Color.LightGray, icon);
                 disposables.Add(module);
                 footerModules.Add(module);
             }
 
             foreach (var entry in charCountByProfession)
             {
-                var module = renderer.RenderFooterModule(entry.Profession, entry.Count, Color.White, m_ProfessionIcons.GetValueOrDefault(entry.Profession));
+                var name = m_Metadata.Specialties.GetValueOrDefault(entry.ProfessionId, "Unknown");
+                var module = renderer.RenderFooterModule(name, entry.Count, Color.White,
+                    m_ProfessionIcons.GetValueOrDefault(entry.ProfessionId));
                 disposables.Add(module);
                 footerModules.Add(module);
             }
@@ -265,7 +257,7 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
                     {
                         (var character, var moduleData) = charModules[i];
                         renderer.Render(canvas, moduleData, new Point(pos.X, pos.Y),
-                            ElementForeground.TryGetValue(StatUtils.GetElementNameFromId(character.ElementType, 0), out var fgColor) ? fgColor : null);
+                            m_Metadata.GetElement(character.ElementType)?.Color);
                     }
                     else
                     {
@@ -288,9 +280,4 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
         "B" => 3,
         _ => 1,
     };
-
-    private static string ToTitleCase(string str)
-    {
-        return TextInfo.ToTitleCase(str.ToLowerInvariant());
-    }
 }

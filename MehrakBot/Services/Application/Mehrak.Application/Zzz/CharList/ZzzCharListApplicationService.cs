@@ -21,6 +21,7 @@ namespace Mehrak.Application.Zzz.CharList;
 
 public class ZzzCharListApplicationService : BaseAttachmentApplicationService
 {
+    private readonly string m_RendererVersion;
     private readonly ICardService<(IEnumerable<ZzzBasicAvatarData>, IEnumerable<ZzzBuddyData>)> m_CardService;
     private readonly IImageUpdaterService m_ImageUpdaterService;
     private readonly ICharacterApiService<ZzzBasicAvatarData, ZzzFullAvatarData, CharacterApiContext> m_CharacterApi;
@@ -31,6 +32,7 @@ public class ZzzCharListApplicationService : BaseAttachmentApplicationService
     protected override string CommandName => "CharList";
     protected override string CardName => "Character List";
     public ZzzCharListApplicationService(
+        ZzzMetadataProvider metadata,
         ICardService<(IEnumerable<ZzzBasicAvatarData>, IEnumerable<ZzzBuddyData>)> cardService,
         IImageUpdaterService imageUpdaterService,
         ICharacterApiService<ZzzBasicAvatarData, ZzzFullAvatarData, CharacterApiContext> characterApi,
@@ -42,6 +44,7 @@ public class ZzzCharListApplicationService : BaseAttachmentApplicationService
         ILogger<ZzzCharListApplicationService> logger)
         : base(gameRoleApi, userContext, attachmentStorageService, logger)
     {
+        m_RendererVersion = $"v2:{metadata.Fingerprint}";
         m_CardService = cardService;
         m_ImageUpdaterService = imageUpdaterService;
         m_CharacterApi = characterApi;
@@ -109,7 +112,7 @@ public class ZzzCharListApplicationService : BaseAttachmentApplicationService
 
         var buddies = buddyResponse.Data;
 
-        var filename = GetCardFileName("zzz", "char-list", "v1", new { Characters = characters, Buddies = buddies },
+        var filename = GetCardFileName("zzz", "char-list", m_RendererVersion, new { Characters = characters, Buddies = buddies },
             profile, new { Server = server });
         if (await AttachmentExistsAsync(filename, cancellationToken))
         {

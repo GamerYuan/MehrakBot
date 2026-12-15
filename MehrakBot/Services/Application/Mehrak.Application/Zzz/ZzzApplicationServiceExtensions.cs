@@ -20,6 +20,8 @@ internal static class ZzzApplicationServiceExtensions
 {
     internal static IServiceCollection AddZzzApplicationServices(this IServiceCollection services)
     {
+        services.AddSingleton<ZzzMetadataProvider>();
+
         services.AddKeyedTransient<IApplicationService, ZzzAssaultApplicationService>(CommandName.Zzz.Assault);
         services.AddSingleton<ICardService<ZzzAssaultData>, ZzzAssaultCardService>();
         services.RegisterAsyncInitializableFor<ICardService<ZzzAssaultData>, ZzzAssaultCardService>();

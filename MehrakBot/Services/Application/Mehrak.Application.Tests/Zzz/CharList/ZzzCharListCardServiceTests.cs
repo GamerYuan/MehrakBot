@@ -4,6 +4,7 @@ using System.Text.Json;
 using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Services.Types;
 using Mehrak.Application.Tests.TestUtils;
+using Mehrak.Application.Zzz;
 using Mehrak.Application.Zzz.CharList;
 using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.User.Models;
@@ -18,6 +19,7 @@ namespace Mehrak.Application.Tests.Zzz.CharList;
 [Parallelizable(ParallelScope.Fixtures)]
 public class ZzzCharListCardServiceTests
 {
+    private static readonly ZzzMetadataProvider Metadata = new();
     private static string TestDataPath => Path.Combine(AppContext.BaseDirectory, "TestData", "Zzz");
 
     private ZzzCharListCardService m_Service;
@@ -30,6 +32,7 @@ public class ZzzCharListCardServiceTests
     public async Task Setup()
     {
         m_Service = new ZzzCharListCardService(
+            Metadata,
             S3TestHelper.Instance.ImageRepository,
             Mock.Of<ILogger<ZzzCharListCardService>>(),
             CardBenchmarkMetrics.Create());
