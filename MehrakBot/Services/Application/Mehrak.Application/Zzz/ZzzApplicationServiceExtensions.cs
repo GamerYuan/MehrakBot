@@ -1,6 +1,7 @@
 ﻿#region
 
 using Mehrak.Application.Shared.Abstractions;
+using Mehrak.Application.Zzz.Annihilation;
 using Mehrak.Application.Zzz.Assault;
 using Mehrak.Application.Zzz.Character;
 using Mehrak.Application.Zzz.CharList;
@@ -21,6 +22,9 @@ internal static class ZzzApplicationServiceExtensions
     internal static IServiceCollection AddZzzApplicationServices(this IServiceCollection services)
     {
         services.AddSingleton<ZzzMetadataProvider>();
+
+        services.AddKeyedTransient<IApplicationService, ZzzAnnihilationApplicationService>(CommandName.Zzz.Annihilation);
+        services.AddSingleton<ICardService<ZzzAnnihilationData>, ZzzAnnihilationCardService>();
 
         services.AddKeyedTransient<IApplicationService, ZzzAssaultApplicationService>(CommandName.Zzz.Assault);
         services.AddSingleton<ICardService<ZzzAssaultData>, ZzzAssaultCardService>();

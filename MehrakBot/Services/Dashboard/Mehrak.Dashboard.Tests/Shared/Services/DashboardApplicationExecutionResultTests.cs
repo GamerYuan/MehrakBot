@@ -136,6 +136,7 @@ public class DashboardApplicationExecutionResultTests
         (Game.HonkaiStarRail, EndgameMode.AnomalyArbitration),
         (Game.ZenlessZoneZero, EndgameMode.ShiyuDefense),
         (Game.ZenlessZoneZero, EndgameMode.DeadlyAssault),
+        (Game.ZenlessZoneZero, EndgameMode.AnnihilationSimulacrum),
         (Game.ZenlessZoneZero, EndgameMode.SimulatedBattleTrial)
     }.Select(pair => new TestCaseData(pair.Item1, pair.Item2));
 
@@ -180,11 +181,12 @@ public class DashboardApplicationExecutionResultTests
             Assert.That(json.GetProperty("cycleStart").ValueKind, Is.EqualTo(JsonValueKind.Null));
     }
 
-    [TestCase(EndgameMode.ImaginariumTheater)]
-    [TestCase(EndgameMode.StygianOnslaught)]
-    public void Endgame_NotUnlockedIsSuccessfulTypedEmptyState(EndgameMode mode)
+    [TestCase(Game.Genshin, EndgameMode.ImaginariumTheater)]
+    [TestCase(Game.Genshin, EndgameMode.StygianOnslaught)]
+    [TestCase(Game.ZenlessZoneZero, EndgameMode.AnnihilationSimulacrum)]
+    public void Endgame_NotUnlockedIsSuccessfulTypedEmptyState(Game game, EndgameMode mode)
     {
-        var result = Map(CommandResult.Success(EndgameOutcome.Locked(Game.Genshin, Uid, mode)));
+        var result = Map(CommandResult.Success(EndgameOutcome.Locked(game, Uid, mode)));
         Assert.That(result.StatusCode, Is.EqualTo(200));
         Assert.That(Json(result).GetProperty("state").GetString(), Is.EqualTo("NotUnlocked"));
         Assert.That(Json(result).GetProperty("storageFileName").ValueKind, Is.EqualTo(JsonValueKind.Null));
@@ -315,7 +317,7 @@ public class DashboardApplicationExecutionResultTests
         [
             (typeof(Mehrak.Dashboard.Genshin.GenshinController), "genshin", ["character", "abyss", "theater", "stygian", "arcana", "charlist"]),
             (typeof(Mehrak.Dashboard.Hsr.HsrController), "hsr", ["character", "moc", "pf", "as", "charlist", "aa"]),
-            (typeof(Mehrak.Dashboard.Zzz.ZzzController), "zzz", ["character", "shiyu", "da", "tower", "charlist"]),
+            (typeof(Mehrak.Dashboard.Zzz.ZzzController), "zzz", ["character", "shiyu", "da", "as", "tower", "charlist"]),
             (typeof(Mehrak.Dashboard.Hi3.Hi3Controller), "hi3", ["battlesuit"])
         ];
         foreach (var (controller, prefix, routes) in controllers)

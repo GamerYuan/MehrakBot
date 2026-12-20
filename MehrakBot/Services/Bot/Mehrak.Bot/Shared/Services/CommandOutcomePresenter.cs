@@ -69,6 +69,7 @@ internal static partial class CommandOutcomePresenter
             EndgameMode.AnomalyArbitration => "Anomaly Arbitration",
             EndgameMode.ShiyuDefense => "Shiyu Defense",
             EndgameMode.DeadlyAssault => "Deadly Assault",
+            EndgameMode.AnnihilationSimulacrum => "Annihilation Simulacrum",
             EndgameMode.SimulatedBattleTrial => "Simulated Battle Trial",
             EndgameMode.Arcana => "Lunar Arcana",
             _ => "Unknown"

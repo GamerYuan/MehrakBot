@@ -73,6 +73,8 @@ public static class FileNameFormat
         public const string AvatarName = "zzz/avatar_{0}.png";
         public const string BuddyName = "zzz/buddy_{0}.png";
         public const string AssaultBossName = "zzz/assault_boss_{0}.png";
+        public const string AnnihilationBossName = "zzz/annihilation_boss_{0}.png";
+        public const string AnnihilationMedalName = "zzz/annihilation_medal_{0}.png";
         public const string HadalBossName = "zzz/hadal_boss_{0}.png";
         public const string AssaultBuffName = "zzz/assault_buff_{0}.png";
         public const string TowerMedal = "zzz/tower_medal_{0}.png";

@@ -162,6 +162,30 @@ public class ZzzCommandModule : ApplicationCommandModule<ApplicationCommandConte
         await executor.ExecuteAsync(profile).ConfigureAwait(false);
     }
 
+    [SubSlashCommand("as", "Get Annihilation Simulacrum summary card")]
+    public async Task AnnihilationCommand(
+        [SlashCommandParameter(Name = "server", Description = "Server")]
+        Server? server = null,
+        [SlashCommandParameter(Name = "profile", Description = "Profile Id (Defaults to 1)")]
+        int profile = 1
+    )
+    {
+        m_Logger.LogInformation(
+            "User {User} used the as command with server {Server}, profile {ProfileId}",
+            Context.User.Id, server, profile);
+
+        List<(string, object)> parameters = [("game", Game.ZenlessZoneZero)];
+        if (server is not null) parameters.Add((nameof(server), server.Value.ToString()));
+
+        var executor = m_Builder
+            .WithInteractionContext(Context)
+            .WithParameters(parameters)
+            .WithCommandName(CommandName.Zzz.Annihilation)
+            .Build();
+
+        await executor.ExecuteAsync(profile).ConfigureAwait(false);
+    }
+
     [SubSlashCommand("notes", "Get real-time notes")]
     public async Task NotesCommand(
         [SlashCommandParameter(Name = "server", Description = "Server")]
