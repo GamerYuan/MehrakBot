@@ -99,6 +99,9 @@ internal sealed record HoYoLabEnvelopePolicy<T> where T : class
     /// </summary>
     public int? AuthRetcode { get; init; } = HoYoLabRetcodes.GameRecordAuth;
 
+    /// <summary>Optional second authentication code for endpoints that return both game-record and account errors.</summary>
+    public int? AdditionalAuthRetcode { get; init; }
+
     /// <summary>Optional non-null data predicate; defaults to a null check.</summary>
     public Func<T, bool>? HasData { get; init; }
 
@@ -142,6 +145,11 @@ internal static class HoYoLabApi
 {
     private const string HttpClientName = "Default";
 
+    private readonly record struct AuthRetcodes(int? Primary, int? Additional)
+    {
+        public bool Contains(int retcode) => retcode == Primary || retcode == Additional;
+    }
+
     /// <summary>
     /// Serializer settings shared by every envelope and JSON-node endpoint. Web defaults match case-insensitive
     /// property names and accept numbers encoded as strings; property attributes and converters on the DTOs still
@@ -155,13 +163,13 @@ internal static class HoYoLabApi
     /// </summary>
     public static Task<Result<ApiResponse<T>>> SendEnvelopeAsync<T>(HoYoLabRequest request,
         HoYoLabCredentials credentials, IHttpClientFactory httpClientFactory, ILogger logger,
-        CancellationToken cancellationToken, int? authRetcode = null) where T : class
+        CancellationToken cancellationToken, int? authRetcode = null, int? additionalAuthRetcode = null) where T : class
     {
         return SendAsync(request, credentials, httpClientFactory, logger,
             ParseEnvelope<T>,
             envelope => envelope.Retcode,
             envelopeDiagnostics: true,
-            authRetcode,
+            new AuthRetcodes(authRetcode, additionalAuthRetcode),
             cancellationToken);
     }
 
@@ -176,7 +184,7 @@ internal static class HoYoLabApi
             ParseJsonNode,
             node => TryReadRetcode(node, out var retcode) ? retcode : -1,
             envelopeDiagnostics: false,
-            authRetcode: null,
+            authRetcodes: default,
             cancellationToken);
     }
 
@@ -188,7 +196,7 @@ internal static class HoYoLabApi
         CancellationToken cancellationToken) where T : class
     {
         var envelope = await SendEnvelopeAsync<T>(request, credentials, httpClientFactory, logger,
-            cancellationToken, policy.AuthRetcode);
+            cancellationToken, policy.AuthRetcode, policy.AdditionalAuthRetcode);
         if (!envelope.IsSuccess)
             return envelope.Error;
 
@@ -276,7 +284,7 @@ internal static class HoYoLabApi
     private static Result<T> MapEnvelope<T>(ApiResponse<T> envelope, HoYoLabRequest request,
         HoYoLabEnvelopePolicy<T> policy, ILogger logger, ulong userId) where T : class
     {
-        if (policy.AuthRetcode is { } authRetcode && envelope.Retcode == authRetcode)
+        if (new AuthRetcodes(policy.AuthRetcode, policy.AdditionalAuthRetcode).Contains(envelope.Retcode))
         {
             logger.LogError(LogMessages.InvalidCredentials, GameApiLog.ContextId(userId));
             return Result<T>.Failure(StatusCode.Unauthorized, request.Failures.Unauthorized, request.RequestUri);
@@ -303,7 +311,7 @@ internal static class HoYoLabApi
 
     private static async Task<Result<T>> SendAsync<T>(HoYoLabRequest request, HoYoLabCredentials credentials,
         IHttpClientFactory httpClientFactory, ILogger logger,
-        Func<string, T?> parse, Func<T, int> retcodeSelector, bool envelopeDiagnostics, int? authRetcode,
+        Func<string, T?> parse, Func<T, int> retcodeSelector, bool envelopeDiagnostics, AuthRetcodes authRetcodes,
         CancellationToken cancellationToken) where T : class
     {
         using var expectedDependency = request.ExpectedDependency == ExpectedDependencyKind.None
@@ -342,7 +350,7 @@ internal static class HoYoLabApi
                 : await GameApiLogBodyReader.ReadAsync(response.Content, cancellationToken);
 
             var diagnosticBody = RenderDiagnosticBody(capture, envelopeDiagnostics, parse, retcodeSelector,
-                authRetcode);
+                authRetcodes);
             var expectedContentMiss =
                 request.ExpectedDependency == ExpectedDependencyKind.WikiContentLookup &&
                 response.StatusCode == HttpStatusCode.NotFound;
@@ -373,7 +381,7 @@ internal static class HoYoLabApi
         {
             logger.LogError(LogMessages.FailedToParseResponse, endpoint, GameApiLog.ContextId(credentials.UserId), safeQueryParameters,
                 contentType, response.Content.Headers.ContentLength,
-                RenderBodyDiagnostics(body, envelopeDiagnostics, parse, retcodeSelector, authRetcode));
+                RenderBodyDiagnostics(body, envelopeDiagnostics, parse, retcodeSelector, authRetcodes));
             return Result<T>.Failure(StatusCode.ExternalServerError, request.Failures.Parse, request.RequestUri);
         }
 
@@ -381,7 +389,7 @@ internal static class HoYoLabApi
         {
             logger.LogError(LogMessages.FailedToParseResponse, endpoint, GameApiLog.ContextId(credentials.UserId), safeQueryParameters,
                 contentType, response.Content.Headers.ContentLength,
-                RenderBodyDiagnostics(body, envelopeDiagnostics, parse, retcodeSelector, authRetcode));
+                RenderBodyDiagnostics(body, envelopeDiagnostics, parse, retcodeSelector, authRetcodes));
             return Result<T>.Failure(StatusCode.ExternalServerError, request.Failures.Parse, request.RequestUri);
         }
 
@@ -398,18 +406,18 @@ internal static class HoYoLabApi
     }
 
     private static string RenderDiagnosticBody<T>(GameApiLogBodyCapture capture, bool envelopeDiagnostics,
-        Func<string, T?> parse, Func<T, int> retcodeSelector, int? authRetcode) where T : class
+        Func<string, T?> parse, Func<T, int> retcodeSelector, AuthRetcodes authRetcodes) where T : class
     {
         if (capture.UnavailableReason is not null)
             return GameApiLog.Unavailable(capture.UnavailableReason);
 
         return capture.Body is null
             ? GameApiLog.NotReadMarker
-            : RenderBodyDiagnostics(capture.Body, envelopeDiagnostics, parse, retcodeSelector, authRetcode);
+            : RenderBodyDiagnostics(capture.Body, envelopeDiagnostics, parse, retcodeSelector, authRetcodes);
     }
 
     private static string RenderBodyDiagnostics<T>(string? body, bool envelopeDiagnostics, Func<string, T?> parse,
-        Func<T, int> retcodeSelector, int? authRetcode) where T : class
+        Func<T, int> retcodeSelector, AuthRetcodes authRetcodes) where T : class
     {
         if (body is null)
             return GameApiLog.NotReadMarker;
@@ -425,7 +433,7 @@ internal static class HoYoLabApi
             var typedEnvelope = parse(body);
             if (typedEnvelope is not null)
             {
-                return IsAuthRetcode(retcodeSelector(typedEnvelope), authRetcode)
+                return authRetcodes.Contains(retcodeSelector(typedEnvelope))
                     ? GameApiLog.AuthBodySuppressedMarker
                     : GameApiLog.RenderBody(typedEnvelope);
             }
@@ -439,14 +447,9 @@ internal static class HoYoLabApi
         if (envelope is null)
             return GameApiLog.OmittedMarker;
 
-        return IsAuthRetcode(envelope.Retcode, authRetcode)
+        return authRetcodes.Contains(envelope.Retcode)
             ? GameApiLog.AuthBodySuppressedMarker
             : GameApiLog.RenderBody(envelope);
-    }
-
-    private static bool IsAuthRetcode(int retcode, int? authRetcode)
-    {
-        return authRetcode is { } expected && retcode == expected;
     }
 
     private static ApiResponse<object>? TryParseEnvelopeDiagnostics(string body)

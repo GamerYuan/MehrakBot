@@ -23,6 +23,29 @@ namespace Mehrak.Application.Tests.Zzz.Zenkov;
 public class ZzzZenkovApplicationServiceTests
 {
     [Test]
+    public async Task ExecuteAsync_PrimaryApiRejectsCookies_RequiresAuthentication()
+    {
+        var api = new Mock<IApiService<GameApiResponse<ZzzZenkovData>, BaseHoYoApiContext>>();
+        api.Setup(x => x.GetAsync(It.IsAny<BaseHoYoApiContext>()))
+            .ReturnsAsync(Result<GameApiResponse<ZzzZenkovData>>.Failure(StatusCode.Unauthorized));
+        var profile = new Mock<IApiService<GameProfileDto, GameRoleApiContext>>();
+        profile.Setup(x => x.GetAsync(It.IsAny<GameRoleApiContext>()))
+            .ReturnsAsync(Result<GameProfileDto>.Success(new GameProfileDto { GameUid = "123" }));
+        using var db = new TestDbContextFactory();
+        await using var users = db.CreateDbContext<UserDbContext>();
+        var service = new ZzzZenkovApplicationService(
+            Mock.Of<ICardService<ZenkovCardData>>(), Mock.Of<IImageUpdaterService>(), api.Object,
+            profile.Object, users, Mock.Of<IAttachmentStorageService>(), NullLogger<ZzzZenkovApplicationService>.Instance);
+        var context = Mock.Of<IApplicationContext>(c => c.GetParameter("server") == "Asia" && c.LToken == "test-token");
+
+        var result = await service.ExecuteAsync(context);
+
+        Assert.That(result.FailureReason, Is.EqualTo(CommandFailureReason.AuthError));
+        Assert.That(result.Error, Is.EqualTo(new CommandError(CommandErrorCode.AuthenticationRequired,
+            CommandErrorTarget.ZenkovAbstract)));
+    }
+
+    [Test]
     public async Task ExecuteAsync_CachesByDisplayedProgressAndLoadsOnlyUnlockedItemsInShowcaseOrder()
     {
         var api = new Mock<IApiService<GameApiResponse<ZzzZenkovData>, BaseHoYoApiContext>>();

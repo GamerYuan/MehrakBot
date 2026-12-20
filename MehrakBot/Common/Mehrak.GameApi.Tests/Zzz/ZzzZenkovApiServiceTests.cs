@@ -40,11 +40,22 @@ public class ZzzZenkovApiServiceTests
             Assert.That(request.Method, Is.EqualTo(HttpMethod.Get));
             Assert.That(request.RequestUri!.AbsoluteUri, Is.EqualTo(
                 "https://sg-act-public-api.hoyolab.com/event/game_record_zzz/api/zzz/zenkov_abstract_info?region=prod_gf_jp&uid=900000001"));
-            Assert.That(request.Headers.GetValues("Cookie").Single(), Is.EqualTo("ltuid=100; ltoken=test-token"));
+            Assert.That(request.Headers.GetValues("Cookie").Single(), Is.EqualTo("ltoken_v2=test-token; ltuid_v2=100;"));
             Assert.That(data.Maps.Single().EvacuationRate, Is.EqualTo(5714));
             Assert.That(data.Collection!.Goods!.Items[0].Number, Is.EqualTo(29));
             Assert.That(data.Collection.Goods.Items[1].Unlocked, Is.False);
         }
+    }
+
+    [TestCase(-100)]
+    [TestCase(10001)]
+    public async Task GetAsync_InvalidCookies_ReturnsUnauthorized(int retcode)
+    {
+        m_Handler.EnqueueJson($$"""{"retcode":{{retcode}},"message":"Not logged in","data":null}""");
+        var result = await CreateService().GetAsync(m_Context);
+
+        Assert.That(result.StatusCode, Is.EqualTo(StatusCode.Unauthorized));
+        Assert.That(result.ErrorMessage, Is.EqualTo("Invalid HoYoLAB UID or Cookies. Please authenticate again."));
     }
 
     [TestCase("true", GameApiAvailability.Empty)]

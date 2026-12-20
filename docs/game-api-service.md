@@ -131,7 +131,7 @@ the union case type.
 | URL, query string, method, JSON body, `X-Rpc-*` headers, `DS` | `HoYoLabRequest` |
 | Cookie pair order / trailing `;` | `HoYoLabRequest.CookieFormat` (`{0}` = ltuid, `{1}` = ltoken) |
 | Anonymous endpoint | `HoYoLabRequest.RequiresCredentials = false` |
-| Authentication retcode (`10001` game-record, `-100` account/cdkey/check-in) | `HoYoLabEnvelopePolicy<T>.AuthRetcode` (`HoYoLabRetcodes`); `null` for anonymous endpoints with no auth scheme |
+| Authentication retcode (`10001` game-record, `-100` account/cdkey/check-in) | `HoYoLabEnvelopePolicy<T>.AuthRetcode` and optional `AdditionalAuthRetcode` (`HoYoLabRetcodes`); `null` for anonymous endpoints with no auth scheme |
 | Non-null/empty data definition | `HoYoLabEnvelopePolicy<T>.HasData` |
 | Error copy | Shared `HoYoLabFailureMessages.Default`; override `HoYoLabRequest.Failures` only for a justified exception, plus `HoYoLabEnvelopePolicy<T>` |
 | Caching, pagination, DTO projection | The service, outside the executor |
@@ -170,6 +170,8 @@ always consume the inner wire DTO, never the `GameApiResponse<T>` wrapper.
 `HoYoLabRetcodes.GameRecordAuth` (`10001`) is the default policy value because most game-record endpoints use it.
 Change it to `HoYoLabRetcodes.AccountAuth` (`-100`) for the account/cdkey/check-in endpoints, and to `null` for
 endpoints that are anonymous or have no authentication branch. Never map `10001` on an endpoint that does not use it.
+ZZZ Zenkov and Annihilation accept both codes: they keep the default and set `AdditionalAuthRetcode` to
+`HoYoLabRetcodes.AccountAuth`. Both codes trigger the invalid-cookie response and suppress diagnostic bodies.
 
 ## Error copy
 
@@ -178,7 +180,7 @@ All user-visible failure copy is a controlled string owned by the bot. Most endp
 
 | Field | Trigger | Default |
 | --- | --- | --- |
-| `Unauthorized` | The authentication retcode selected by `AuthRetcode`, malformed-credential rejection, and manual authentication branches | `Invalid HoYoLAB UID or Cookies. Please authenticate again.` |
+| `Unauthorized` | Either configured authentication retcode, malformed-credential rejection, and manual authentication branches | `Invalid HoYoLAB UID or Cookies. Please authenticate again.` |
 | `Parse` | A successful HTTP response whose body is missing, malformed or cannot be projected into the DTO | `An unknown error occurred when accessing HoYoLAB API. Please try again later` |
 | `NonSuccessStatus` | Every non-success HTTP status, including 401, 403 and 5xx | `An unknown error occurred when accessing HoYoLAB API. Please try again later` |
 
@@ -338,7 +340,7 @@ The shared pipeline and the endpoint-local failure branches log a bounded, sanit
   under the linked request timeout, not the diagnostic size cap.
 * 401, 403 and 407 responses log status, endpoint, safe query and content metadata only (`<not-read>`); the body is
   not read. Authentication-retcode envelopes are suppressed to a fixed `<auth>` marker before either the typed or the
-  fallback diagnostic renderer runs, using the endpoint's configured `AuthRetcode` (no blanket suppression for
+  fallback diagnostic renderer runs, using the endpoint's configured authentication codes (no blanket suppression for
   anonymous endpoints whose policy is `null`). Successful responses never log a body.
 * A diagnostic read/parse failure must not change the result: a known HTTP failure stays `ExternalServerError` and a
   known failure never becomes `BotError` because diagnostics failed. Cancellation is control flow, not a diagnostic

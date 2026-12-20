@@ -850,9 +850,10 @@ public class GameApiLogSanitizerTests
         }
     }
 
-    [TestCase(10001)]
-    [TestCase(-100)]
-    public async Task ExecuteAsync_NonSuccessAuthEnvelope_SuppressesBody(int authRetcode)
+    [TestCase(10001, 10001, null)]
+    [TestCase(-100, -100, null)]
+    [TestCase(-100, 10001, -100)]
+    public async Task ExecuteAsync_NonSuccessAuthEnvelope_SuppressesBody(int authRetcode, int primary, int? additional)
     {
         var handler = new FakeHttpMessageHandler();
         handler.Enqueue(() => new HttpResponseMessage(HttpStatusCode.InternalServerError)
@@ -864,7 +865,8 @@ public class GameApiLogSanitizerTests
 
         var logger = new CapturingLogger<object>();
         var result = await HoYoLabApi.ExecuteAsync(CreateRequest("https://example.invalid/auth-non2xx"),
-            CreatePolicy<DiagnosticPayload>(authRetcode), new HoYoLabCredentials(123456789, 100, "synthetic-token"),
+            CreatePolicy<DiagnosticPayload>(primary) with { AdditionalAuthRetcode = additional },
+            new HoYoLabCredentials(123456789, 100, "synthetic-token"),
             handler.ToHttpClientFactory(), logger, CancellationToken.None);
 
         var state = logger.States.SelectMany(entry => entry).ToList();
