@@ -6,7 +6,7 @@ namespace Mehrak.ServiceDefaults.Tests;
 
 /// <summary>
 /// A byte-for-byte loopback forwarder that records the server's TLS handshake
-/// flight and extracts the key_share group from the ServerHello. It is only a
+/// flight and extracts the key_share group and PSK selection from the ServerHello. It is only a
 /// wire observer, so the client and server still speak directly to each other's TLS stacks.
 /// </summary>
 internal sealed class TlsServerHelloRecorder : IAsyncDisposable
@@ -15,7 +15,7 @@ internal sealed class TlsServerHelloRecorder : IAsyncDisposable
 
     private readonly TcpListener m_Listener;
     private readonly CancellationTokenSource m_Cancellation = new();
-    private readonly TaskCompletionSource<ushort> m_Group =
+    private readonly TaskCompletionSource<(ushort Group, bool Resumed)> m_ServerHello =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly MemoryStream m_ServerFlight = new();
     private readonly Task m_Pump;
@@ -33,7 +33,7 @@ internal sealed class TlsServerHelloRecorder : IAsyncDisposable
 
     private int UpstreamPort { get; }
 
-    public Task<ushort> NegotiatedGroup => m_Group.Task;
+    public Task<(ushort Group, bool Resumed)> ServerHello => m_ServerHello.Task;
 
     public async ValueTask DisposeAsync()
     {
@@ -114,20 +114,20 @@ internal sealed class TlsServerHelloRecorder : IAsyncDisposable
     {
         lock (m_ServerFlight)
         {
-            if (m_Group.Task.IsCompleted)
+            if (m_ServerHello.Task.IsCompleted)
                 return ValueTask.CompletedTask;
 
             m_ServerFlight.Write(data.Span);
-            if (TryReadServerHelloGroup(m_ServerFlight.GetBuffer().AsSpan(0, (int)m_ServerFlight.Length), out var group))
-                m_Group.TrySetResult(group);
+            if (TryReadServerHello(m_ServerFlight.GetBuffer().AsSpan(0, (int)m_ServerFlight.Length), out var hello))
+                m_ServerHello.TrySetResult(hello);
         }
 
         return ValueTask.CompletedTask;
     }
 
-    private static bool TryReadServerHelloGroup(ReadOnlySpan<byte> flight, out ushort group)
+    private static bool TryReadServerHello(ReadOnlySpan<byte> flight, out (ushort Group, bool Resumed) hello)
     {
-        group = 0;
+        hello = default;
         var handshake = new List<byte>(capacity: 512);
         var offset = 0;
         while (offset + 5 <= flight.Length)
@@ -155,7 +155,7 @@ internal sealed class TlsServerHelloRecorder : IAsyncDisposable
                 if (messageType == 2)
                 {
                     var body = handshake.GetRange(handshakeOffset + 4, messageLength).ToArray();
-                    return TryReadGroupFromServerHello(body, out group);
+                    return TryReadExtensions(body, out hello);
                 }
 
                 handshakeOffset += 4 + messageLength;
@@ -165,9 +165,9 @@ internal sealed class TlsServerHelloRecorder : IAsyncDisposable
         return false;
     }
 
-    private static bool TryReadGroupFromServerHello(ReadOnlySpan<byte> body, out ushort group)
+    private static bool TryReadExtensions(ReadOnlySpan<byte> body, out (ushort Group, bool Resumed) hello)
     {
-        group = 0;
+        hello = default;
         var offset = 2 + 32; // legacy_version + random
         if (offset >= body.Length)
             return false;
@@ -191,15 +191,14 @@ internal sealed class TlsServerHelloRecorder : IAsyncDisposable
             if (offset + extensionLength > end)
                 return false;
 
-            if (extensionType == 51 && extensionLength >= 2)
-            {
-                group = BinaryPrimitives.ReadUInt16BigEndian(body[offset..]);
-                return true;
-            }
+            if (extensionType == 51 && extensionLength >= 2) // key_share
+                hello.Group = BinaryPrimitives.ReadUInt16BigEndian(body[offset..]);
+            if (extensionType == 41 && extensionLength == 2) // pre_shared_key: selected ticket identity
+                hello.Resumed = true;
 
             offset += extensionLength;
         }
 
-        return false;
+        return offset == end;
     }
 }

@@ -94,6 +94,32 @@ public sealed class MutualTlsSocketTests
         Assert.That(response.Version, Is.EqualTo(HttpVersion.Version20));
     }
 
+    [Test]
+    public async Task ResumedConnectionRebuildsPeerChainsFromConfiguredIssuers()
+    {
+        var pki = MutualTlsTestEnvironment.Pki;
+        var serverIssuer = pki.CreateIntermediate(pki.RootCa, "resume-server-issuer");
+        var clientIssuer = pki.CreateIntermediate(pki.RootCa, "resume-client-issuer");
+        var caPem = pki.CombineCaCertificates("resume-ca", pki.RootCa, serverIssuer, clientIssuer);
+        var serverLeaf = pki.GetLeaf(serverIssuer, ApplicationLeaf);
+        await using var server = await MutualTlsTestServer.StartAsync(
+            serverLeaf.Pkcs12Path, caPem, MutualTlsListener.Application);
+        using var client = LoadIdentity(pki.GetLeaf(clientIssuer, "bot"), caPem);
+
+        // OpenSSL session caching in .NET requires a DNS name rather than a literal IP.
+        var address = new Uri($"https://localhost:{server.ListenPort}");
+        using var handler = client.CreateClientHandler(address);
+        using var http = CreateHttpClient(handler, address);
+        Assert.That(await http.GetStringAsync("/"), Is.EqualTo("mtls-ok"));
+
+        // A different port forces a new TCP connection to the same TLS server and hostname.
+        await using var recorder = new TlsServerHelloRecorder(server.ListenPort);
+        var body = await http.GetStringAsync($"https://localhost:{recorder.Port}/");
+        var hello = await recorder.ServerHello.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.That(hello.Resumed, Is.True, "The server must select the previous session's ticket.");
+        Assert.That(body, Is.EqualTo("mtls-ok"));
+    }
+
     [TestCase(ApplicationLeaf, ApplicationLeaf)]
     [TestCase("bot", ImageProcessorLeaf)]
     public async Task CallerAuthorizedForAnotherListenerIsRejected(string clientWorkload, string serverWorkload)
@@ -367,7 +393,7 @@ public sealed class MutualTlsSocketTests
         using var response = await http.GetAsync("/");
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
-        var group = await recorder.NegotiatedGroup.WaitAsync(TimeSpan.FromSeconds(10));
+        var (group, _) = await recorder.ServerHello.WaitAsync(TimeSpan.FromSeconds(10));
         TestContext.Progress.WriteLine(
             $"dotnet-to-dotnet ServerHello key_share group=0x{group:X4}");
         Assert.That(group, Is.EqualTo(TlsServerHelloRecorder.X25519MlKem768),
@@ -381,12 +407,12 @@ public sealed class MutualTlsSocketTests
         _ => throw new ArgumentOutOfRangeException(nameof(workload), workload, null)
     };
 
-    private static MutualTlsIdentity LoadIdentity(TestLeaf leaf)
+    private static MutualTlsIdentity LoadIdentity(TestLeaf leaf, string? caPem = null)
     {
         var settings = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
             ["Mtls:CertificatePath"] = leaf.Pkcs12Path,
-            ["Mtls:CaCertificatePath"] = MutualTlsTestEnvironment.Pki.RootCa.CertificatePath
+            ["Mtls:CaCertificatePath"] = caPem ?? MutualTlsTestEnvironment.Pki.RootCa.CertificatePath
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         return MutualTlsIdentity.Load(configuration, MutualTlsUsage.Client);
