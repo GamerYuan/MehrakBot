@@ -1,7 +1,7 @@
 ﻿# Dashboard command response contract
 
 Supported POST routes: Genshin character/charlist/abyss/theater/stygian/arcana;
-HSR character/charlist/moc/pf/as/aa; ZZZ character/charlist/shiyu/da/as/tower; HI3 battlesuit.
+HSR character/charlist/moc/pf/as/aa; ZZZ character/charlist/shiyu/da/as/zenkov/tower; HI3 battlesuit.
 No notes, redemption or check-in route is added.
 
 JSON properties use camelCase. All enum values are **strings using the
@@ -32,10 +32,10 @@ Endgame (`DashboardEndgameDto`):
 
 Endgame state is `Complete`, `Empty` (no record), or `NotUnlocked`. Empty/locked
 responses have null storage keys. Floor and both cycle instants are independently
-nullable; Tower (`SimulatedBattleTrial`) and Arcana have no cycle, and Arcana also
-has no floor. Modes are `SpiralAbyss`, `ImaginariumTheater`, `StygianOnslaught`,
+nullable; Tower (`SimulatedBattleTrial`), Arcana and Enigma of the Labyrinth have no cycle.
+Arcana and Enigma of the Labyrinth have no floor. Modes are `SpiralAbyss`, `ImaginariumTheater`, `StygianOnslaught`,
 `MemoryOfChaos`, `PureFiction`, `ApocalypticShadow`, `AnomalyArbitration`,
-`ShiyuDefense`, `DeadlyAssault`, `AnnihilationSimulacrum`, `SimulatedBattleTrial`, `Arcana`. Game values for
+`ShiyuDefense`, `DeadlyAssault`, `AnnihilationSimulacrum`, `ZenkovAbstract`, `SimulatedBattleTrial`, `Arcana`. Game values for
 these routes are `Genshin`, `HonkaiStarRail`, `ZenlessZoneZero` and (character only)
 `HonkaiImpact3`.
 

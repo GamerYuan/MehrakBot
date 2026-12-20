@@ -141,7 +141,7 @@ the union case type.
 ## Typed game-record outcomes
 
 The ten endgame endpoints (Genshin Abyss/Stygian/Theater, HSR Memory/EndGame/Anomaly and ZZZ
-Annihilation/Assault/Defense/Tower) return `Result<GameApiResponse<T>>` instead of `Result<T>`. `GameApiResponse<T>` is a closed
+Annihilation/Assault/Defense/Tower/Zenkov) return `Result<GameApiResponse<T>>` instead of `Result<T>`. `GameApiResponse<T>` is a closed
 typed outcome:
 
 | Value | Meaning | Payload |

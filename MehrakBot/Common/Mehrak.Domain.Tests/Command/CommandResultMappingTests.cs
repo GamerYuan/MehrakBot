@@ -154,8 +154,10 @@ public class CommandResultMappingTests
     {
         Assert.Multiple(() =>
         {
-            Assert.That(System.Enum.GetValues<EndgameMode>().Select(x => (int)x), Is.EqualTo(Enumerable.Range(0, 13)));
-            Assert.That(System.Enum.GetValues<CommandErrorTarget>().Select(x => (int)x), Is.EqualTo(Enumerable.Range(0, 24)));
+            Assert.That(System.Enum.GetValues<EndgameMode>().Select(x => (int)x), Is.EqualTo(Enumerable.Range(0, 14)));
+            Assert.That(System.Enum.GetValues<CommandErrorTarget>().Select(x => (int)x), Is.EqualTo(Enumerable.Range(0, 25)));
+            Assert.That((int)EndgameMode.ZenkovAbstract, Is.EqualTo((int)Proto.EndgameMode.ZenkovAbstract));
+            Assert.That((int)CommandErrorTarget.ZenkovAbstract, Is.EqualTo((int)Proto.CommandErrorTarget.ZenkovAbstract));
             Assert.That((int)EndgameMode.AnnihilationSimulacrum, Is.EqualTo((int)Proto.EndgameMode.AnnihilationSimulacrum));
             Assert.That((int)CommandErrorTarget.AnnihilationSimulacrum, Is.EqualTo((int)Proto.CommandErrorTarget.AnnihilationSimulacrum));
             Assert.That((int)EndgameMode.Arcana, Is.EqualTo((int)Proto.EndgameMode.Arcana));

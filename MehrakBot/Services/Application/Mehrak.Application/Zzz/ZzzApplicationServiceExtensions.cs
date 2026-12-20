@@ -8,6 +8,7 @@ using Mehrak.Application.Zzz.CharList;
 using Mehrak.Application.Zzz.Defense;
 using Mehrak.Application.Zzz.RealTimeNotes;
 using Mehrak.Application.Zzz.Tower;
+using Mehrak.Application.Zzz.Zenkov;
 using Mehrak.Domain;
 using Mehrak.Domain.Card;
 using Mehrak.Domain.Shared.Common;
@@ -47,6 +48,9 @@ internal static class ZzzApplicationServiceExtensions
         services.AddKeyedTransient<IApplicationService, ZzzTowerApplicationService>(CommandName.Zzz.Tower);
         services.AddSingleton<ICardService<ZzzTowerData>, ZzzTowerCardService>();
         services.RegisterAsyncInitializableFor<ICardService<ZzzTowerData>, ZzzTowerCardService>();
+
+        services.AddKeyedTransient<IApplicationService, ZzzZenkovApplicationService>(CommandName.Zzz.Zenkov);
+        services.AddSingleton<ICardService<ZenkovCardData>, ZzzZenkovCardService>();
 
         return services;
     }

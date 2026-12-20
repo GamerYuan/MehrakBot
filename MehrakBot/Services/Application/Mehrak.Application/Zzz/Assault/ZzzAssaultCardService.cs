@@ -27,7 +27,7 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
     private Image m_HardStarLitSmall = null!;
     private Image m_HardStarUnlitSmall = null!;
     private Image m_BaseBuddyImage = null!;
-    private readonly List<(int Boundary, Image Icon)> m_RankIcons = [];
+    private readonly Dictionary<string, Image> m_RankIcons = [];
 
     private static readonly Color BackgroundColor = Color.FromPixel(new Rgb24(0x10, 0x11, 0x14));
 
@@ -35,14 +35,6 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
     private static readonly Color NormalGradientEnd = Color.FromPixel(new Rgb24(0x08, 0x05, 0x0B));
     private static readonly Color HardGradientStart = Color.FromPixel(new Rgb24(0x54, 0x19, 0x23));
     private static readonly Color HardGradientEnd = Color.FromPixel(new Rgb24(0x0B, 0x03, 0x05));
-
-    private static readonly DrawingOptions RankIconTextDrawingOptions = new()
-    {
-        GraphicsOptions = new GraphicsOptions
-        {
-            AlphaCompositionMode = PixelAlphaCompositionMode.Xor
-        }
-    };
 
     public ZzzAssaultCardService(IImageRepository imageRepository,
         ILogger<ZzzAssaultCardService> logger,
@@ -67,14 +59,14 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
         var buddyTask = Image.LoadAsync(
             await ImageRepository.DownloadFileToStreamAsync(string.Format(FileNameFormat.Zzz.BuddyName, "base"), cancellationToken),
             cancellationToken);
-        var rankTasks = Enumerable.Range(1, 5)
-            .Select(async i => await Image.LoadAsync(
-                await ImageRepository.DownloadFileToStreamAsync(string.Format(FileNameFormat.Zzz.RankBackgroundName, i), cancellationToken),
-                cancellationToken))
-            .ToList();
+        var rankTasks = ZzzRankFlair.ImageNames.Select(async name =>
+        {
+            await using var stream = await ImageRepository.DownloadFileToStreamAsync(name, cancellationToken);
+            return (Name: name, Icon: await Image.LoadAsync(stream, cancellationToken));
+        }).ToArray();
 
         await Task.WhenAll(starTask, hardStarTask, buddyTask);
-        await Task.WhenAll(rankTasks);
+        var ranks = await Task.WhenAll(rankTasks);
 
         m_StarLitImage = starTask.Result;
         m_StarLitSmall = m_StarLitImage.Clone(ctx => ctx.Resize(0, 35));
@@ -92,8 +84,8 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
             ctx.Brightness(0.5f);
         });
 
-        int[] boundaries = [199, 299, 599, 2099, int.MaxValue];
-        m_RankIcons.AddRange(boundaries.Zip(rankTasks, (boundary, task) => (boundary, task.Result)));
+        foreach (var rank in ranks)
+            m_RankIcons[rank.Name] = rank.Icon;
 
         m_BaseBuddyImage = buddyTask.Result;
         m_BaseBuddyImage.Mutate(ctx => ctx.Transform(new AffineTransformBuilder().AppendTranslation(new PointF(-45, 0))));
@@ -374,21 +366,8 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
 
     private void DrawRankIcon(DrawingCanvas canvas, Point location, int rankPercent)
     {
-        var image = m_RankIcons.First(x => rankPercent <= x.Boundary).Icon;
-        _ = canvas.SaveLayer();
-        canvas.DrawImage(image, image.Bounds,
-            new RectangleF(location.X, location.Y, image.Width, image.Height), KnownResamplers.Bicubic);
-
-        var rankText = $"{(float)rankPercent / 100:N2}%";
-        var size = TextMeasurer.MeasureBounds(rankText, new TextOptions(Fonts.Small));
-
-        _ = canvas.Save(RankIconTextDrawingOptions);
-        canvas.DrawText(new RichTextOptions(size.Width <= 80 ? Fonts.Small : Fonts.Tiny)
-        {
-            Origin = new PointF(location.X + 8, location.Y + 12),
-        }, rankText, Brushes.Solid(Color.White), null);
-        canvas.Restore();
-        canvas.Restore();
+        var image = m_RankIcons[ZzzRankFlair.ImageName(rankPercent)];
+        ZzzRankFlair.Draw(canvas, location, image, $"{(float)rankPercent / 100:N2}%", Fonts);
     }
 
     private static LinearGradientBrush CreateGradient(int x, int width, Color start, Color end)

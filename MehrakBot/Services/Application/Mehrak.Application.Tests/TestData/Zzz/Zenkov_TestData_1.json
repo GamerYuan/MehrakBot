@@ -1,0 +1,104 @@
+{
+  "collect_total_value": "372.13M",
+  "big_red_num": "310",
+  "millions_evacuations": "80",
+  "refresh_time": 365507,
+  "abyss_duty": {
+    "cur_duty": 8000,
+    "max_duty": 8000
+  },
+  "abyss_unlock": true,
+  "season_unlock": true,
+  "season_data": {
+    "cur_season_id": 4,
+    "season_level": 6,
+    "season_quest": {
+      "cur_quest": 4,
+      "max_quest": 5
+    },
+    "season_coin": {
+      "cur_coin": 21200,
+      "max_coin": 18000
+    },
+    "refresh_time": 2359906,
+    "season_stage": 5
+  },
+  "map_list": [
+    {
+      "map_name": "Suburbs Illusion",
+      "leave_percent": 9000,
+      "max_price": "10.41M",
+      "max_rank": 9999,
+      "hell_unlock": true,
+      "is_challenge": true,
+      "is_show_percent": true
+    },
+    {
+      "map_name": "Janus Illusion",
+      "leave_percent": 5714,
+      "max_price": "9.56M",
+      "max_rank": 9999,
+      "hell_unlock": true,
+      "is_challenge": true,
+      "is_show_percent": true
+    },
+    {
+      "map_name": "Darkwater Research Center",
+      "leave_percent": 10000,
+      "max_price": "6.2M",
+      "max_rank": 881,
+      "hell_unlock": true,
+      "is_challenge": true,
+      "is_show_percent": true
+    },
+    {
+      "map_name": "Rally Scouting Mode",
+      "leave_percent": 10000,
+      "max_price": "8.54M",
+      "max_rank": 1441,
+      "hell_unlock": true,
+      "is_challenge": true,
+      "is_show_percent": true
+    }
+  ],
+  "collection_data": {
+    "medal_data": {
+      "cur": 1,
+      "total": 2,
+      "list": [
+        {
+          "medal_id": 13006,
+          "medal_icon": "https://act-webstatic.hoyoverse.com/darkmatter/nap/prod_gf_cn/item_icon_u140pe/1be581359f6700bb35ec438c72e332e8.png",
+          "unlock": true
+        },
+        {
+          "medal_id": 16006,
+          "unlock": false
+        }
+      ]
+    },
+    "goods_data": {
+      "cur": 2,
+      "total": 3,
+      "list": [
+        {
+          "goods_id": 4360015,
+          "number": 29,
+          "goods_icon": "https://act-webstatic.hoyoverse.com/darkmatter/nap/prod_gf_cn/item_icon_u140pe/7a94c4b552a1e87d3a67b881500ad641.png",
+          "unlock": true
+        },
+        {
+          "goods_id": 4360017,
+          "number": 0,
+          "unlock": false
+        },
+        {
+          "goods_id": 4360020,
+          "number": 33,
+          "goods_icon": "https://act-webstatic.hoyoverse.com/darkmatter/nap/prod_gf_cn/item_icon_u140pe/80aa789091aa2753b2fa73d08a79dedf.png",
+          "unlock": true
+        }
+      ]
+    }
+  }
+}
