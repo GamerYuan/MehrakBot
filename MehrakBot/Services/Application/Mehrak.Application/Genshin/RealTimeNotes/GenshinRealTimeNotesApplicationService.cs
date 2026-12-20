@@ -2,10 +2,8 @@
 
 using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Services;
-using Mehrak.Application.Shared.Utility;
 using Mehrak.Domain.Command.Models;
 using Mehrak.Domain.Shared.Enums;
-using Mehrak.Domain.Shared.Models;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.Shared.Utility;
 using Mehrak.Domain.User.Models;
@@ -46,15 +44,8 @@ internal class GenshinRealTimeNotesApplicationService : BaseApplicationService
             cancellationToken);
 
         if (!notesResult.IsSuccess)
-        {
-            if (notesResult.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(notesResult.ErrorMessage ?? "Cancelled");
-            if (notesResult.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout);
-            Logger.LogError(LogMessage.ApiError, "Notes", context.UserId, profile.GameUid, notesResult);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.RealTimeNotes);
-        }
+            return HandleApiFailure(notesResult.Error, context.UserId, profile.GameUid, "Notes",
+                CommandErrorTarget.RealTimeNotes);
 
         return CommandResult.Success(BuildOutcome(notesResult.Data, server, profile.GameUid, DateTimeOffset.UtcNow));
 

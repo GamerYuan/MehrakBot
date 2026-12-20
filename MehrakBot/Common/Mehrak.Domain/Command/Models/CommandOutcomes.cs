@@ -72,6 +72,8 @@ public enum CommandErrorTarget
     Image = 20,
     Attachment = 21,
     Arcana = 22,
+    AnnihilationSimulacrum = 23,
+    ZenkovAbstract = 24,
 }
 
 public enum CharacterCardStatus
@@ -97,6 +99,8 @@ public enum EndgameMode
     DeadlyAssault = 9,
     SimulatedBattleTrial = 10,
     Arcana = 11,
+    AnnihilationSimulacrum = 12,
+    ZenkovAbstract = 13,
 }
 
 public enum RedemptionOutcome

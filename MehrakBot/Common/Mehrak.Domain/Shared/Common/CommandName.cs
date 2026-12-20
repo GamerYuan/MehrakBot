@@ -34,6 +34,8 @@ public static class CommandName
     public static class Zzz
     {
         public const string Assault = "zzz da";
+        public const string Annihilation = "zzz as";
+        public const string Zenkov = "zzz zenkov";
         public const string Character = "zzz character";
         public const string CharList = "zzz charlist";
         public const string Codes = "zzz codes";

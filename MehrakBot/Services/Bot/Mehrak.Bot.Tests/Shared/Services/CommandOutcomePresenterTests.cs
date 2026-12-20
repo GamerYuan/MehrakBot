@@ -114,13 +114,15 @@ public class CommandOutcomePresenterTests
     [TestCase(EndgameMode.AnomalyArbitration, "Anomaly Arbitration")]
     [TestCase(EndgameMode.ShiyuDefense, "Shiyu Defense")]
     [TestCase(EndgameMode.DeadlyAssault, "Deadly Assault")]
+    [TestCase(EndgameMode.AnnihilationSimulacrum, "Annihilation Simulacrum")]
+    [TestCase(EndgameMode.ZenkovAbstract, "Enigma of the Labyrinth")]
     [TestCase(EndgameMode.SimulatedBattleTrial, "Simulated Battle Trial")]
     [TestCase(EndgameMode.Arcana, "Lunar Arcana")]
     public void Endgame_ModeSpecificTitleCycleFloorFooterAndEmptyState(EndgameMode mode, string name)
     {
         var floor = mode == EndgameMode.SpiralAbyss ? 12 : (int?)null;
         var suffix = floor.HasValue ? " (Floor 12)" : "";
-        var hasCycle = mode is not (EndgameMode.SimulatedBattleTrial or EndgameMode.Arcana);
+        var hasCycle = mode is not (EndgameMode.SimulatedBattleTrial or EndgameMode.Arcana or EndgameMode.ZenkovAbstract);
         var presentation = Present(EndgameOutcome.Card(Game.Genshin, "uid", mode, StorageReference.Attachment("hash.png"),
             hasCycle ? ObservedAt.ToOffset(TimeSpan.FromHours(8)) : null,
             hasCycle ? ResetAt.AddMilliseconds(999) : null, floor));
@@ -136,21 +138,26 @@ public class CommandOutcomePresenterTests
             var empty = Present(EndgameOutcome.Empty(Game.Genshin, "uid", mode, floor));
             Assert.That(Text(empty), Is.EqualTo(new[]
             {
-                mode == EndgameMode.Arcana
-                    ? "No Lunar Arcana collection data found"
-                    : $"No clear records found for {name}{suffix}"
+                mode switch
+                {
+                    EndgameMode.Arcana => "No Lunar Arcana collection data found",
+                    EndgameMode.ZenkovAbstract => "No Enigma of the Labyrinth records found",
+                    _ => $"No clear records found for {name}{suffix}"
+                }
             }));
             Assert.That(empty.IsEphemeral, Is.True);
             Assert.That(empty.Attachments, Is.Empty);
         });
     }
 
-    [TestCase(EndgameMode.ImaginariumTheater, false, "Imaginarium Theater")]
-    [TestCase(EndgameMode.StygianOnslaught, true, "Stygian Onslaught")]
-    [TestCase(EndgameMode.Arcana, true, "Lunar Arcana")]
-    public void LockedModes_PreserveTheaterPublicAndStygianPrivate(EndgameMode mode, bool isPrivate, string name)
+    [TestCase(Game.Genshin, EndgameMode.ImaginariumTheater, false, "Imaginarium Theater")]
+    [TestCase(Game.Genshin, EndgameMode.StygianOnslaught, true, "Stygian Onslaught")]
+    [TestCase(Game.Genshin, EndgameMode.Arcana, true, "Lunar Arcana")]
+    [TestCase(Game.ZenlessZoneZero, EndgameMode.AnnihilationSimulacrum, true, "Annihilation Simulacrum")]
+    [TestCase(Game.ZenlessZoneZero, EndgameMode.ZenkovAbstract, true, "Enigma of the Labyrinth")]
+    public void LockedModes_PreserveVisibility(Game game, EndgameMode mode, bool isPrivate, string name)
     {
-        var presentation = Present(EndgameOutcome.Locked(Game.Genshin, "uid", mode));
+        var presentation = Present(EndgameOutcome.Locked(game, "uid", mode));
         Assert.That(Text(presentation), Is.EqualTo(new[] { $"{name} is not unlocked" }));
         Assert.That(presentation.IsEphemeral, Is.EqualTo(isPrivate));
         Assert.That(presentation.Attachments, Is.Empty);

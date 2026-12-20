@@ -129,7 +129,7 @@ public class GameRoleApiService : IApiService<GameProfileDto, GameRoleApiContext
             m_HttpClientFactory, m_Logger, cancellationToken, HoYoLabRetcodes.AccountAuth);
 
         if (!envelope.IsSuccess)
-            return Result<GameProfileDto>.Failure(envelope.StatusCode, envelope.ErrorMessage, envelope.RequestUri);
+            return envelope.Error;
 
         var json = envelope.Data;
 
@@ -268,7 +268,7 @@ public class GameRoleApiService : IApiService<GameProfileDto, GameRoleApiContext
             m_HttpClientFactory, m_Logger, cancellationToken, HoYoLabRetcodes.AccountAuth);
 
         if (!envelope.IsSuccess)
-            return Result<List<GameRoleInfo>>.Failure(envelope.StatusCode, envelope.ErrorMessage, envelope.RequestUri);
+            return envelope.Error;
 
         var json = envelope.Data;
 

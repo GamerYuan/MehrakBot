@@ -54,8 +54,7 @@ internal class ZzzTowerApiService : IApiService<GameApiResponse<ZzzTowerData>, B
                 m_HttpClientFactory, m_Logger, scope.Token);
 
             if (!result.IsSuccess)
-                return Result<GameApiResponse<ZzzTowerData>>.Failure(result.StatusCode, result.ErrorMessage,
-                    result.RequestUri);
+                return result.Error;
 
             var json = result.Data;
 

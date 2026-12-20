@@ -9,7 +9,6 @@ using Mehrak.Domain.Card;
 using Mehrak.Domain.Command.Models;
 using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
-using Mehrak.Domain.Shared.Models;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.Shared.Utility;
 using Mehrak.Domain.User.Models;
@@ -57,15 +56,8 @@ internal class HsrAnomalyApplicationService : BaseAttachmentApplicationService
 
         var gameUid = profile.GameUid;
         if (!anomalyResult.IsSuccess)
-        {
-            if (anomalyResult.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(anomalyResult.ErrorMessage ?? "Cancelled");
-            if (anomalyResult.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout);
-            Logger.LogError(LogMessage.ApiError, "Anomaly Arbitration", context.UserId, gameUid, anomalyResult);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.AnomalyArbitration);
-        }
+            return HandleApiFailure(anomalyResult.Error, context.UserId, gameUid, "Anomaly Arbitration",
+                CommandErrorTarget.AnomalyArbitration);
 
         var outcome = anomalyResult.Data;
 

@@ -50,8 +50,7 @@ public class CodeRedeemApiService : IApiService<CodeRedeemResult, CodeRedeemApiC
                 m_HttpClientFactory, m_Logger, scope.Token, HoYoLabRetcodes.AccountAuth);
 
             if (!envelope.IsSuccess)
-                return Result<CodeRedeemResult>.Failure(envelope.StatusCode, envelope.ErrorMessage,
-                    envelope.RequestUri);
+                return envelope.Error;
 
             var json = envelope.Data;
 

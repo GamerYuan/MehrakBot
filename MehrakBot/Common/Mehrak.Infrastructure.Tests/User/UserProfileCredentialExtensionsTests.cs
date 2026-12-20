@@ -1,7 +1,7 @@
-﻿using Mehrak.Infrastructure.Tests.TestUtils;
-using Mehrak.Infrastructure.User;
+﻿using Mehrak.Infrastructure.User;
 using Mehrak.Infrastructure.User.Extensions;
 using Mehrak.Infrastructure.User.Models;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Mehrak.Infrastructure.Tests.User;
@@ -9,25 +9,37 @@ namespace Mehrak.Infrastructure.Tests.User;
 [TestFixture]
 public class UserProfileCredentialExtensionsTests
 {
-    private TestDbContextFactory m_DbFactory = null!;
+    private DbContextOptions<UserDbContext> m_Options = null!;
+    private SqliteConnection m_KeepAlive = null!;
 
     [SetUp]
     public void SetUp()
     {
-        m_DbFactory = new TestDbContextFactory();
-        using var context = m_DbFactory.CreateDbContext<UserDbContext>();
+        // Keep the database alive without sharing a connection between concurrent contexts.
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = $"credential-tests-{Guid.NewGuid():N}",
+            Mode = SqliteOpenMode.Memory,
+            Cache = SqliteCacheMode.Shared,
+            Pooling = false
+        }.ToString();
+        m_KeepAlive = new SqliteConnection(connectionString);
+        m_KeepAlive.Open();
+        m_Options = new DbContextOptionsBuilder<UserDbContext>().UseSqlite(connectionString).Options;
+        using var context = new UserDbContext(m_Options);
+        context.Database.EnsureCreated();
         context.Users.Add(CreateUser());
         context.SaveChanges();
     }
 
     [TearDown]
-    public void TearDown() => m_DbFactory.Dispose();
+    public void TearDown() => m_KeepAlive.Dispose();
 
     [Test]
     public async Task TryCompareAndSwapLTokenAsync_ConcurrentRotationIsNotOverwritten()
     {
-        await using var loginContext = m_DbFactory.CreateDbContext<UserDbContext>();
-        await using var rotationContext = m_DbFactory.CreateDbContext<UserDbContext>();
+        await using var loginContext = new UserDbContext(m_Options);
+        await using var rotationContext = new UserDbContext(m_Options);
 
         var snapshot = await loginContext.UserProfiles
             .AsNoTracking()
@@ -52,8 +64,8 @@ public class UserProfileCredentialExtensionsTests
     [Test]
     public async Task TryCompareAndSwapLTokenAsync_ConcurrentLegacyUpgradesOnlyOneWins()
     {
-        await using var firstLoginContext = m_DbFactory.CreateDbContext<UserDbContext>();
-        await using var secondLoginContext = m_DbFactory.CreateDbContext<UserDbContext>();
+        await using var firstLoginContext = new UserDbContext(m_Options);
+        await using var secondLoginContext = new UserDbContext(m_Options);
 
         var firstSnapshot = await firstLoginContext.UserProfiles
             .AsNoTracking()
@@ -78,7 +90,7 @@ public class UserProfileCredentialExtensionsTests
 
     private async Task<UserProfileModel> ReadProfileAsync()
     {
-        await using var context = m_DbFactory.CreateDbContext<UserDbContext>();
+        await using var context = new UserDbContext(m_Options);
         return await context.UserProfiles
             .AsNoTracking()
             .SingleAsync(profile => profile.ProfileId == 1);

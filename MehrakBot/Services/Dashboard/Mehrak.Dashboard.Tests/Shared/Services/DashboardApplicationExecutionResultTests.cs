@@ -136,6 +136,8 @@ public class DashboardApplicationExecutionResultTests
         (Game.HonkaiStarRail, EndgameMode.AnomalyArbitration),
         (Game.ZenlessZoneZero, EndgameMode.ShiyuDefense),
         (Game.ZenlessZoneZero, EndgameMode.DeadlyAssault),
+        (Game.ZenlessZoneZero, EndgameMode.AnnihilationSimulacrum),
+        (Game.ZenlessZoneZero, EndgameMode.ZenkovAbstract),
         (Game.ZenlessZoneZero, EndgameMode.SimulatedBattleTrial)
     }.Select(pair => new TestCaseData(pair.Item1, pair.Item2));
 
@@ -144,7 +146,7 @@ public class DashboardApplicationExecutionResultTests
     {
         var start = new DateTimeOffset(2026, 7, 1, 4, 0, 0, TimeSpan.FromHours(8)).AddTicks(1234567);
         var end = start.AddDays(30);
-        var hasCycle = mode != EndgameMode.SimulatedBattleTrial;
+        var hasCycle = mode is not (EndgameMode.SimulatedBattleTrial or EndgameMode.Arcana or EndgameMode.ZenkovAbstract);
         int? floor = mode == EndgameMode.SpiralAbyss ? 12 : null;
         var card = Map(CommandResult.Success(EndgameOutcome.Card(game, Uid, mode, StorageReference.Attachment(FirstKey),
             hasCycle ? start : null, hasCycle ? end : null, floor)));
@@ -180,11 +182,13 @@ public class DashboardApplicationExecutionResultTests
             Assert.That(json.GetProperty("cycleStart").ValueKind, Is.EqualTo(JsonValueKind.Null));
     }
 
-    [TestCase(EndgameMode.ImaginariumTheater)]
-    [TestCase(EndgameMode.StygianOnslaught)]
-    public void Endgame_NotUnlockedIsSuccessfulTypedEmptyState(EndgameMode mode)
+    [TestCase(Game.Genshin, EndgameMode.ImaginariumTheater)]
+    [TestCase(Game.Genshin, EndgameMode.StygianOnslaught)]
+    [TestCase(Game.ZenlessZoneZero, EndgameMode.AnnihilationSimulacrum)]
+    [TestCase(Game.ZenlessZoneZero, EndgameMode.ZenkovAbstract)]
+    public void Endgame_NotUnlockedIsSuccessfulTypedEmptyState(Game game, EndgameMode mode)
     {
-        var result = Map(CommandResult.Success(EndgameOutcome.Locked(Game.Genshin, Uid, mode)));
+        var result = Map(CommandResult.Success(EndgameOutcome.Locked(game, Uid, mode)));
         Assert.That(result.StatusCode, Is.EqualTo(200));
         Assert.That(Json(result).GetProperty("state").GetString(), Is.EqualTo("NotUnlocked"));
         Assert.That(Json(result).GetProperty("storageFileName").ValueKind, Is.EqualTo(JsonValueKind.Null));
@@ -315,7 +319,7 @@ public class DashboardApplicationExecutionResultTests
         [
             (typeof(Mehrak.Dashboard.Genshin.GenshinController), "genshin", ["character", "abyss", "theater", "stygian", "arcana", "charlist"]),
             (typeof(Mehrak.Dashboard.Hsr.HsrController), "hsr", ["character", "moc", "pf", "as", "charlist", "aa"]),
-            (typeof(Mehrak.Dashboard.Zzz.ZzzController), "zzz", ["character", "shiyu", "da", "tower", "charlist"]),
+            (typeof(Mehrak.Dashboard.Zzz.ZzzController), "zzz", ["character", "shiyu", "da", "as", "zenkov", "tower", "charlist"]),
             (typeof(Mehrak.Dashboard.Hi3.Hi3Controller), "hi3", ["battlesuit"])
         ];
         foreach (var (controller, prefix, routes) in controllers)

@@ -20,72 +20,55 @@ internal static class CommandPresentationExtensions
         if (data.IsContainer)
         {
             var container = new ComponentContainerProperties();
-
             foreach (var component in data.Components)
-                switch (component)
+            {
+                IComponentContainerComponentProperties? rendered = component switch
                 {
-                    case CommandSection section:
-                        var sectionComponent = new ComponentSectionProperties(
-                                new ComponentSectionThumbnailProperties(
-                                    new ComponentMediaProperties($"attachment://{section.Attachment.FileName}")))
-                            .AddComponents(section.Components.Select(x =>
-                                new TextDisplayProperties(x.ToFormattedString())));
-                        container.AddComponents([sectionComponent]);
-                        break;
+                    CommandSection section => RenderSection(section),
+                    CommandAttachment attachment => RenderAttachment(attachment, container.Components.LastOrDefault()),
+                    CommandText text => new TextDisplayProperties(text.ToFormattedString())
+                };
 
-                    case CommandAttachment attachment:
-                        if (container.Components.LastOrDefault() is not MediaGalleryProperties gallery)
-                        {
-#pragma warning disable IDE0028 // Simplify collection initialization
-                            gallery = new MediaGalleryProperties();
-#pragma warning restore IDE0028 // Simplify collection initialization
-                            container.AddComponents(gallery);
-                        }
-
-                        gallery.AddItems(
-                            new MediaGalleryItemProperties(
-                                new ComponentMediaProperties($"attachment://{attachment.FileName}")));
-                        break;
-
-                    case CommandText text:
-                        container.AddComponents(new TextDisplayProperties(text.ToFormattedString()));
-                        break;
-
-                    default:
-                        break;
-                }
+                if (rendered is not null)
+                    container.AddComponents(rendered);
+            }
 
             properties.AddComponents([container]);
         }
         else
         {
             foreach (var component in data.Components)
-                switch (component)
+            {
+                IMessageComponentProperties? rendered = component switch
                 {
-                    case CommandAttachment attachment:
-                        if (properties.Components?.LastOrDefault() is not MediaGalleryProperties gallery)
-                        {
-#pragma warning disable IDE0028 // Simplify collection initialization
-                            gallery = new MediaGalleryProperties();
-#pragma warning restore IDE0028 // Simplify collection initialization
-                            properties.AddComponents(gallery);
-                        }
+                    CommandSection => null,
+                    CommandAttachment attachment => RenderAttachment(attachment, properties.Components?.LastOrDefault()),
+                    CommandText text => new TextDisplayProperties(text.ToFormattedString())
+                };
 
-                        gallery.AddItems(
-                            new MediaGalleryItemProperties(
-                                new ComponentMediaProperties($"attachment://{attachment.FileName}")));
-                        break;
-
-                    case CommandText text:
-                        properties.AddComponents(new TextDisplayProperties(text.ToFormattedString()));
-                        break;
-
-                    default:
-                        break;
-                }
+                if (rendered is not null)
+                    properties.AddComponents(rendered);
+            }
         }
 
         return properties;
+    }
+
+    private static ComponentSectionProperties RenderSection(CommandSection section) =>
+        new ComponentSectionProperties(
+                new ComponentSectionThumbnailProperties(new ComponentMediaProperties($"attachment://{section.Attachment.FileName}")))
+            .AddComponents(section.Components.Select(x => new TextDisplayProperties(x.ToFormattedString())));
+
+    private static MediaGalleryProperties? RenderAttachment(CommandAttachment attachment, IComponentProperties? previous)
+    {
+        var item = new MediaGalleryItemProperties(new ComponentMediaProperties($"attachment://{attachment.FileName}"));
+        if (previous is MediaGalleryProperties gallery)
+        {
+            gallery.AddItems(item);
+            return null;
+        }
+
+        return new MediaGalleryProperties().AddItems(item);
     }
 
     public static string ToFormattedString(this CommandText text)

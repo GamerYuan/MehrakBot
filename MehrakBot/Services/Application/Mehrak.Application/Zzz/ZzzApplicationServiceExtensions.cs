@@ -1,12 +1,14 @@
 ﻿#region
 
 using Mehrak.Application.Shared.Abstractions;
+using Mehrak.Application.Zzz.Annihilation;
 using Mehrak.Application.Zzz.Assault;
 using Mehrak.Application.Zzz.Character;
 using Mehrak.Application.Zzz.CharList;
 using Mehrak.Application.Zzz.Defense;
 using Mehrak.Application.Zzz.RealTimeNotes;
 using Mehrak.Application.Zzz.Tower;
+using Mehrak.Application.Zzz.Zenkov;
 using Mehrak.Domain;
 using Mehrak.Domain.Card;
 using Mehrak.Domain.Shared.Common;
@@ -21,6 +23,9 @@ internal static class ZzzApplicationServiceExtensions
     internal static IServiceCollection AddZzzApplicationServices(this IServiceCollection services)
     {
         services.AddSingleton<ZzzMetadataProvider>();
+
+        services.AddKeyedTransient<IApplicationService, ZzzAnnihilationApplicationService>(CommandName.Zzz.Annihilation);
+        services.AddSingleton<ICardService<ZzzAnnihilationData>, ZzzAnnihilationCardService>();
 
         services.AddKeyedTransient<IApplicationService, ZzzAssaultApplicationService>(CommandName.Zzz.Assault);
         services.AddSingleton<ICardService<ZzzAssaultData>, ZzzAssaultCardService>();
@@ -43,6 +48,9 @@ internal static class ZzzApplicationServiceExtensions
         services.AddKeyedTransient<IApplicationService, ZzzTowerApplicationService>(CommandName.Zzz.Tower);
         services.AddSingleton<ICardService<ZzzTowerData>, ZzzTowerCardService>();
         services.RegisterAsyncInitializableFor<ICardService<ZzzTowerData>, ZzzTowerCardService>();
+
+        services.AddKeyedTransient<IApplicationService, ZzzZenkovApplicationService>(CommandName.Zzz.Zenkov);
+        services.AddSingleton<ICardService<ZenkovCardData>, ZzzZenkovCardService>();
 
         return services;
     }

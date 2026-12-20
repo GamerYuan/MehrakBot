@@ -239,7 +239,7 @@ public class CommandPresentationExtensionsTests
     public void ToMessage_SingleTextComponent_AddsTextDisplay()
     {
         // Arrange
-        var components = new List<IPresentationComponent>
+        var components = new List<PresentationComponent>
         {
             new CommandText("Test message", TextType.Plain)
         };
@@ -258,7 +258,7 @@ public class CommandPresentationExtensionsTests
     public void ToMessage_MultipleTextComponents_AddsAllTexts()
     {
         // Arrange
-        var components = new List<IPresentationComponent>
+        var components = new List<PresentationComponent>
         {
             new CommandText("First", TextType.Header1),
             new CommandText("Second", TextType.Plain),
@@ -280,7 +280,7 @@ public class CommandPresentationExtensionsTests
     {
         // Arrange
         var attachment = new CommandAttachment("test.png");
-        var components = new List<IPresentationComponent> { attachment };
+        var components = new List<PresentationComponent> { attachment };
         var data = new CommandPresentation(components, false, false);
 
         // Act
@@ -296,7 +296,7 @@ public class CommandPresentationExtensionsTests
     public void ToMessage_MultipleAttachments_AddsToSameGallery()
     {
         // Arrange
-        var components = new List<IPresentationComponent>
+        var components = new List<PresentationComponent>
         {
             new CommandAttachment("image1.png"),
             new CommandAttachment("image2.jpg"),
@@ -318,7 +318,7 @@ public class CommandPresentationExtensionsTests
     public void ToMessage_MixedTextAndAttachments_CreatesCorrectStructure()
     {
         // Arrange
-        var components = new List<IPresentationComponent>
+        var components = new List<PresentationComponent>
         {
             new CommandText("Title", TextType.Header1),
             new CommandAttachment("image.png"),
@@ -351,7 +351,7 @@ public class CommandPresentationExtensionsTests
                 new CommandText("Section Title", TextType.Header2),
                 new CommandText("Section Content", TextType.Plain)
             ]);
-        var components = new List<IPresentationComponent> { section };
+        var components = new List<PresentationComponent> { section };
         var data = new CommandPresentation(components, true, false);
 
         // Act
@@ -369,7 +369,7 @@ public class CommandPresentationExtensionsTests
     public void ToMessage_ContainerWithMultipleSections_AddsAllSections()
     {
         // Arrange
-        var components = new List<IPresentationComponent>
+        var components = new List<PresentationComponent>
         {
             CreateSection("section1.png", [new CommandText("Section 1", TextType.Header2)]),
             CreateSection("section2.png", [new CommandText("Section 2", TextType.Header2)]),
@@ -389,7 +389,7 @@ public class CommandPresentationExtensionsTests
     public void ToMessage_ContainerWithAttachments_CreatesMediaGalleryInContainer()
     {
         // Arrange
-        var components = new List<IPresentationComponent>
+        var components = new List<PresentationComponent>
         {
             new CommandAttachment("image1.png"),
             new CommandAttachment("image2.png")
@@ -409,7 +409,7 @@ public class CommandPresentationExtensionsTests
     public void ToMessage_ContainerWithTextComponent_AddsTextDisplayToContainer()
     {
         // Arrange
-        var components = new List<IPresentationComponent>
+        var components = new List<PresentationComponent>
         {
             new CommandText("Container Text", TextType.Bold)
         };
@@ -427,7 +427,7 @@ public class CommandPresentationExtensionsTests
     public void ToMessage_ContainerWithMixedComponents_OrganizesCorrectly()
     {
         // Arrange
-        var components = new List<IPresentationComponent>
+        var components = new List<PresentationComponent>
         {
             CreateSection("section.png", [new CommandText("Section", TextType.Header2)]),
             new CommandText("Text", TextType.Plain),
@@ -449,7 +449,7 @@ public class CommandPresentationExtensionsTests
     public void ToMessage_ContainerWithSectionAndMultipleAttachments_GroupsAttachmentsInGallery()
     {
         // Arrange
-        var components = new List<IPresentationComponent>
+        var components = new List<PresentationComponent>
         {
             CreateSection("section.png",
                 [new CommandText("Title", TextType.Header1)]),
@@ -482,7 +482,7 @@ public class CommandPresentationExtensionsTests
         var section = CreateSection(
             "thumbnail.png",
             [new CommandText("Test", TextType.Plain)]);
-        var components = new List<IPresentationComponent> { section };
+        var components = new List<PresentationComponent> { section };
         var data = new CommandPresentation(components, true, false);
 
         // Act
@@ -511,28 +511,28 @@ public class CommandPresentationExtensionsTests
     }
 
     [Test]
-    public void ToMessage_OnlyUnknownComponentType_HandlesGracefully()
+    public void ToMessage_SectionOutsideContainer_DoesNotRenderOrSplitGallery()
     {
-        // Arrange
-        var components = new List<IPresentationComponent>
-        {
-            new TestUnknownComponent()
-        };
-        var data = new CommandPresentation(components, false, false);
+        var data = new CommandPresentation(
+            [
+                new CommandAttachment("first.png"),
+                CreateSection("thumbnail.png", [new CommandText("Hidden section")]),
+                new CommandAttachment("second.png")
+            ], false, false);
 
-        // Act
         var result = data.ToMessage();
 
-        // Assert
-        Assert.That(result, Is.Not.Null);
-        // Unknown components should be ignored
+        Assert.That(result.Components, Has.Exactly(1).Items);
+        var gallery = (MediaGalleryProperties)result.Components!.Single();
+        Assert.That(gallery.Items.Select(x => x.Media.Url),
+            Is.EqualTo(new[] { "attachment://first.png", "attachment://second.png" }));
     }
 
     [Test]
     public void ToMessage_ContainerFalse_DoesNotCreateComponentContainer()
     {
         // Arrange
-        var components = new List<IPresentationComponent>
+        var components = new List<PresentationComponent>
         {
             new CommandText("Test", TextType.Plain)
         };
@@ -552,13 +552,6 @@ public class CommandPresentationExtensionsTests
 
     private static CommandSection CreateSection(string fileName, IEnumerable<CommandText> components) =>
         new(components, new CommandAttachment(fileName));
-
-    /// <summary>
-    /// Unknown component type for testing default case handling
-    /// </summary>
-    private class TestUnknownComponent : IPresentationComponent
-    {
-    }
 
     #endregion
 }

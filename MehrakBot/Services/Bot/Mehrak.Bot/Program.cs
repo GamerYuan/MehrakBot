@@ -1,4 +1,5 @@
-﻿using Mehrak.Bot.Shared.Modules;
+﻿using System.Net;
+using Mehrak.Bot.Shared.Modules;
 using Mehrak.Bot.Shared.Services.RateLimit;
 using Mehrak.Domain.Protobuf;
 using Mehrak.Infrastructure;
@@ -51,12 +52,21 @@ public class Program
 
             builder.Services.AddInfrastructureServices();
             builder.Services.AddBotServices();
+
+            var mtls = MutualTlsIdentity.Load(builder.Configuration, MutualTlsUsage.Client);
+            builder.Services.AddSingleton(mtls);
+            var applicationAddress = MutualTlsIdentity.RequireHttpsAddress(builder.Configuration, "application");
             builder.Services.AddGrpcClient<ApplicationService.ApplicationServiceClient>(options =>
             {
-                var address = builder.Configuration.GetConnectionString("application") ??
-                    throw new InvalidOperationException("Application service connection string is not configured.");
-                options.Address = new Uri(address);
-            });
+                options.Address = applicationAddress;
+            })
+                .ConfigurePrimaryHttpMessageHandler(() =>
+                    mtls.CreateClientHandler(applicationAddress))
+                .ConfigureChannel(options =>
+                {
+                    options.HttpVersion = HttpVersion.Version20;
+                    options.HttpVersionPolicy = HttpVersionPolicy.RequestVersionExact;
+                });
 
             builder.Services.AddDiscordGateway().AddApplicationCommands(a => a.ResultHandler =
                 new CustomCommandResultHandler<ApplicationCommandContext>())

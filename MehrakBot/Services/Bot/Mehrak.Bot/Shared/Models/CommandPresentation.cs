@@ -3,7 +3,7 @@
 namespace Mehrak.Bot.Shared.Models;
 
 // Discord-only representation. Never serialized into the Application RPC contract.
-internal interface IPresentationComponent;
+internal closed class PresentationComponent;
 
 internal interface IPresentationAttachment
 {
@@ -15,11 +15,11 @@ internal interface IPresentationAttachment
 internal sealed class CommandPresentation
 {
     public string? EphemeralMessage { get; }
-    public IReadOnlyList<IPresentationComponent> Components { get; }
+    public IReadOnlyList<PresentationComponent> Components { get; }
     public bool IsContainer { get; }
     public bool IsEphemeral { get; }
 
-    public CommandPresentation(IEnumerable<IPresentationComponent>? components, bool isContainer, bool isEphemeral,
+    public CommandPresentation(IEnumerable<PresentationComponent>? components, bool isContainer, bool isEphemeral,
         string? ephemeralMessage = null)
     {
         Components = components?.ToArray() ?? [];
@@ -32,7 +32,7 @@ internal sealed class CommandPresentation
         .Concat(Components.OfType<CommandSection>().Select(x => x.Attachment));
 }
 
-internal sealed class CommandSection(IEnumerable<CommandText> components, IPresentationAttachment attachment) : IPresentationComponent
+internal sealed class CommandSection(IEnumerable<CommandText> components, IPresentationAttachment attachment) : PresentationComponent
 {
     public IReadOnlyList<CommandText> Components { get; } = components.ToArray();
     public IPresentationAttachment Attachment { get; } = attachment;
@@ -40,14 +40,14 @@ internal sealed class CommandSection(IEnumerable<CommandText> components, IPrese
 
 internal sealed class CommandAttachment(string fileName,
     AttachmentSourceType sourceType = AttachmentSourceType.AttachmentStorage,
-    string? storageFileName = null) : IPresentationComponent, IPresentationAttachment
+    string? storageFileName = null) : PresentationComponent, IPresentationAttachment
 {
     public string FileName { get; } = fileName;
     public AttachmentSourceType SourceType { get; } = sourceType;
     public string? StorageFileName { get; } = storageFileName;
 }
 
-internal sealed class CommandText(string content, CommandText.TextType type = CommandText.TextType.Plain) : IPresentationComponent
+internal sealed class CommandText(string content, CommandText.TextType type = CommandText.TextType.Plain) : PresentationComponent
 {
     public string Content { get; } = content;
     public TextType Type { get; } = type;

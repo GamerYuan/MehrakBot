@@ -19,6 +19,9 @@ services:
         condition: service_healthy
     networks:
       - mehrak-network
+    secrets:
+      - mtls-ca
+      - mtls-bot
     environment:
       - DOTNET_ENVIRONMENT=Production
       - Discord__Token=${DISCORD_TOKEN}
@@ -27,6 +30,9 @@ services:
       # Optional least-privilege runtime role; falls back to the bootstrap credentials when unset.
       - ConnectionStrings__mehrakdb_runtime=Host=postgres;Port=5432;Database=${POSTGRES_DB:?Set POSTGRES_DB to the target database name};Username=${POSTGRES_RUNTIME_USER:-${POSTGRES_USER}};Password=${POSTGRES_RUNTIME_PASSWORD:-${POSTGRES_PASSWORD}}
       - ConnectionStrings__application=${APPLICATION_CONNECTION_STRING}
+      - Mtls__CertificatePath=/run/secrets/mtls-bot
+      - Mtls__CaCertificatePath=/run/secrets/mtls-ca
+      - Mtls__CertificatePassword=${MTLS_CERTIFICATE_PASSWORD:-}
       - ClickHouse__Username=${CLICKHOUSE_USER}
       - ClickHouse__Password=${CLICKHOUSE_PASSWORD}
       - Storage__SecretKey=${SEAWEED_SECRET_KEY}
@@ -58,11 +64,18 @@ services:
     networks:
       - mehrak-network
       - seaweed-network
+    secrets:
+      - mtls-ca
+      - mtls-dashboard
+      - dashboard-oauth-state-encryption-key
+      - dashboard-oauth-state-signing-key
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://*:5000
       - Dashboard__AdminDiscordId=${DASHBOARD_ADMIN_DISCORD_ID}
       - Dashboard__Origin=${DASHBOARD_ORIGIN}
+      - Dashboard__OAuthState__EncryptionKeyPath=/run/secrets/dashboard-oauth-state-encryption-key
+      - Dashboard__OAuthState__SigningKeyPath=/run/secrets/dashboard-oauth-state-signing-key
       - Discord__ClientId=${DISCORD_CLIENT_ID}
       - Discord__ClientSecret=${DISCORD_CLIENT_SECRET}
       - SeaweedFiler__BaseUrl=http://seaweed-filer:8888
@@ -72,6 +85,9 @@ services:
       - ConnectionStrings__mehrakdb_runtime=Host=postgres;Port=5432;Database=${POSTGRES_DB:?Set POSTGRES_DB to the target database name};Username=${POSTGRES_RUNTIME_USER:-${POSTGRES_USER}};Password=${POSTGRES_RUNTIME_PASSWORD:-${POSTGRES_PASSWORD}}
       - ConnectionStrings__application=${APPLICATION_CONNECTION_STRING}
       - ConnectionStrings__image-processor=${IMAGE_PROCESSOR_CONNECTION_STRING}
+      - Mtls__CertificatePath=/run/secrets/mtls-dashboard
+      - Mtls__CaCertificatePath=/run/secrets/mtls-ca
+      - Mtls__CertificatePassword=${MTLS_CERTIFICATE_PASSWORD:-}
       - Storage__SecretKey=${SEAWEED_SECRET_KEY}
       - AssetCleanup__BackupBucket=${ASSET_CLEANUP_BACKUP_BUCKET:-mehrak-asset-backups}
       - AssetCleanup__BackupPrefix=${ASSET_CLEANUP_BACKUP_PREFIX:-asset-cleanup}
@@ -79,17 +95,12 @@ services:
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
       - OTEL_SERVICE_NAME=MehrakDashboard
       - OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=Delta
-    volumes:
-      - ./certificates/server-encryption-certificate.pem:/app/server-encryption-certificate.pem:ro
-      - ./certificates/server-encryption-key.pem:/app/server-encryption-key.pem:ro
-      - ./certificates/server-signing-certificate.pem:/app/server-signing-certificate.pem:ro
-      - ./certificates/server-signing-key.pem:/app/server-signing-key.pem:ro
 
   application:
     image: ghcr.io/gameryuan/mehrakbot/mehrak-application:${VERSION:-latest}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "--http2-prior-knowledge", "--fail", "--silent", "--show-error", "--max-time", "5", "http://localhost:12000/health/ready"]
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "5", "http://127.0.0.1:12001/health/ready"]
       interval: 10s
       timeout: 6s
       retries: 6
@@ -98,7 +109,6 @@ services:
       context: ./MehrakBot
       dockerfile: Services/Application/Dockerfile
       args:
-        BASE_IMAGE_TAG: ${BASE_IMAGE_TAG:-opencv-4.12.0-ocvsharp-4.11.0.20250507}
         VERSION: ${VERSION:-0.0.1}
       secrets:
         - sixlabors-license
@@ -111,9 +121,16 @@ services:
         condition: service_healthy
     networks:
       - mehrak-network
+    secrets:
+      - mtls-ca
+      - mtls-application
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
-      - ASPNETCORE_URLS=http://*:12000
+      - Mtls__CertificatePath=/run/secrets/mtls-application
+      - Mtls__CaCertificatePath=/run/secrets/mtls-ca
+      - Mtls__CertificatePassword=${MTLS_CERTIFICATE_PASSWORD:-}
+      - Mtls__Server__ListenPort=12000
+      - Mtls__Server__HealthPort=12001
       - ConnectionStrings__redis=redis:6379,password=${REDIS_PASSWORD}
       - ConnectionStrings__mehrakdb=Host=postgres;Port=5432;Database=${POSTGRES_DB:?Set POSTGRES_DB to the target database name};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
       # Optional least-privilege runtime role; falls back to the bootstrap credentials when unset.
@@ -131,16 +148,23 @@ services:
       context: ./MehrakBot
       dockerfile: Services/ImageProcessor/Dockerfile
       args:
-        BASE_IMAGE_TAG: ${BASE_IMAGE_TAG:-opencv-4.13.0-ocvsharp-4.13.0.20260627}
+        BASE_IMAGE_TAG: ${BASE_IMAGE_TAG:-dotnet11-opencv-4.13.0-ocvsharp-4.13.0.20260627}
         VERSION: ${VERSION:-0.0.1}
     depends_on:
       seaweed-s3:
         condition: service_healthy
     networks:
       - mehrak-network
+    secrets:
+      - mtls-ca
+      - mtls-image-processor
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
-      - ASPNETCORE_URLS=http://*:13000
+      - Mtls__CertificatePath=/run/secrets/mtls-image-processor
+      - Mtls__CaCertificatePath=/run/secrets/mtls-ca
+      - Mtls__CertificatePassword=${MTLS_CERTIFICATE_PASSWORD:-}
+      - Mtls__Server__ListenPort=13000
+      - Mtls__Server__HealthPort=13001
       - NsfwClassifier__NsfwThreshold=${NSFW_THRESHOLD:-0.7}
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
       - OTEL_SERVICE_NAME=MehrakImageProcessor
@@ -304,9 +328,10 @@ services:
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.154.0
-    command: ["--config=/etc/otel-collector-config.yaml"]
+    command: ["--config=/etc/otel-collector-config.yaml", "--config=/etc/otel-hostmetrics.yaml"]
     volumes:
-      - ./otel/otel-collector-config.yaml:/etc/otel-collector-config.yaml
+      - ${OTEL_CONFIG_DIR:-./otel}/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+      - ${OTEL_CONFIG_DIR:-./otel}/otel-hostmetrics.yaml:/etc/otel-hostmetrics.yaml:ro
       # Hostmetrics uses root_path /hostfs, so only the
       # proc/sys mounts are required. The host root filesystem is intentionally
       # not mounted.
@@ -336,6 +361,20 @@ networks:
 secrets:
   sixlabors-license:
     file: ./MehrakBot/sixlabors.lic
+  mtls-ca:
+    file: ./MehrakBot/certificates/mtls/ca.pem
+  mtls-bot:
+    file: ./MehrakBot/certificates/mtls/bot.p12
+  mtls-dashboard:
+    file: ./MehrakBot/certificates/mtls/dashboard.p12
+  mtls-application:
+    file: ./MehrakBot/certificates/mtls/application.p12
+  mtls-image-processor:
+    file: ./MehrakBot/certificates/mtls/image-processor.p12
+  dashboard-oauth-state-encryption-key:
+    file: ${DASHBOARD_OAUTH_STATE_ENCRYPTION_KEY_FILE:-./MehrakBot/certificates/dashboard-oauth-state-encryption.key}
+  dashboard-oauth-state-signing-key:
+    file: ${DASHBOARD_OAUTH_STATE_SIGNING_KEY_FILE:-./MehrakBot/certificates/dashboard-oauth-state-signing.key}
 
 volumes:
   pgdata:

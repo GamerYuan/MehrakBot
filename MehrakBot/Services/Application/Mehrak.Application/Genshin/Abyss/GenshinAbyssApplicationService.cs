@@ -11,7 +11,6 @@ using Mehrak.Domain.Character;
 using Mehrak.Domain.Command.Models;
 using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
-using Mehrak.Domain.Shared.Models;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.GameRole;
@@ -67,16 +66,8 @@ public class GenshinAbyssApplicationService : BaseAttachmentApplicationService
             cancellationToken);
 
         if (!abyssResult.IsSuccess)
-        {
-            if (abyssResult.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(abyssResult.ErrorMessage ?? "Cancelled");
-            if (abyssResult.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout);
-            Logger.LogError(LogMessage.ApiError,
-                "Abyss Data", context.UserId, profile.GameUid, abyssResult);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.SpiralAbyss);
-        }
+            return HandleApiFailure(abyssResult.Error, context.UserId, profile.GameUid, "Abyss Data",
+                CommandErrorTarget.SpiralAbyss);
 
         var outcome = abyssResult.Data;
         if (!outcome.IsAvailable)
@@ -101,16 +92,8 @@ public class GenshinAbyssApplicationService : BaseAttachmentApplicationService
                 region), cancellationToken);
 
         if (!charListResponse.IsSuccess)
-        {
-            if (charListResponse.StatusCode == StatusCode.Cancelled)
-                throw new OperationCanceledException(charListResponse.ErrorMessage ?? "Cancelled");
-            if (charListResponse.StatusCode == StatusCode.Timeout)
-                return CommandResult.Failure(CommandFailureReason.Timeout, CommandErrorCode.Timeout);
-            Logger.LogError(LogMessage.ApiError,
-                "Character List", context.UserId, profile.GameUid, charListResponse);
-            return CommandResult.Failure(CommandFailureReason.ApiError,
-                CommandErrorCode.ApiUnavailable, CommandErrorTarget.CharacterList);
-        }
+            return HandleApiFailure(charListResponse.Error, context.UserId, profile.GameUid, "Character List",
+                CommandErrorTarget.CharacterList);
 
         var charList = charListResponse.Data.ToList();
         var constMap = charList.ToDictionary(x => x.Id!.Value, x => x.ActivedConstellationNum!.Value);

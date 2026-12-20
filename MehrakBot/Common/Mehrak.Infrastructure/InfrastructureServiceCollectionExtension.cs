@@ -103,7 +103,7 @@ public static class InfrastructureServiceCollectionExtension
 
         services.AddSingleton<IEncryptionService, CookieEncryptionService>();
 
-        services.AddMemoryCache();
+        services.AddMemoryCache(options => options.TrackStatistics = true);
 
         return services;
     }

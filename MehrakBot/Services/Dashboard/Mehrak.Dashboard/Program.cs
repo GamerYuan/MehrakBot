@@ -1,5 +1,4 @@
 ﻿using System.Net;
-using System.Security.Cryptography.X509Certificates;
 using System.Threading.RateLimiting;
 using Mehrak.Dashboard.ReleaseNote;
 using Mehrak.Dashboard.Shared.Auth;
@@ -81,6 +80,9 @@ public class Program
         builder.Services.AddAssetCleanup();
         builder.Services.AddDashboardInfrastructureHostedServices();
         builder.Services.AddSingleton<GameRoleApiService>();
+
+        var mtls = MutualTlsIdentity.Load(builder.Configuration, MutualTlsUsage.Client);
+        builder.Services.AddSingleton(mtls);
 
         builder.Services.AddHttpClient("Default").ConfigurePrimaryHttpMessageHandler(() =>
             new HttpClientHandler
@@ -171,17 +173,31 @@ public class Program
                 }
             ]);
 
+        var applicationAddress = MutualTlsIdentity.RequireHttpsAddress(builder.Configuration, "application");
         builder.Services.AddGrpcClient<ApplicationService.ApplicationServiceClient>(options =>
         {
-            var address = builder.Configuration.GetConnectionString("application") ?? "http://application";
-            options.Address = new Uri(address);
-        });
+            options.Address = applicationAddress;
+        })
+            .ConfigurePrimaryHttpMessageHandler(() =>
+                mtls.CreateClientHandler(applicationAddress))
+            .ConfigureChannel(options =>
+            {
+                options.HttpVersion = HttpVersion.Version20;
+                options.HttpVersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            });
 
+        var imageProcessorAddress = MutualTlsIdentity.RequireHttpsAddress(builder.Configuration, "image-processor");
         builder.Services.AddGrpcClient<ImageProcessorService.ImageProcessorServiceClient>(options =>
         {
-            var address = builder.Configuration.GetConnectionString("image-processor") ?? "http://image-processor";
-            options.Address = new Uri(address);
-        });
+            options.Address = imageProcessorAddress;
+        })
+            .ConfigurePrimaryHttpMessageHandler(() =>
+                mtls.CreateClientHandler(imageProcessorAddress))
+            .ConfigureChannel(options =>
+            {
+                options.HttpVersion = HttpVersion.Version20;
+                options.HttpVersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            });
 
         builder.Services.AddSingleton<IImageClassificationService, ImageClassificationGrpcClient>();
 
@@ -214,29 +230,7 @@ public class Program
             {
                 options.AllowAuthorizationCodeFlow();
 
-                if (builder.Environment.IsDevelopment())
-                {
-                    options.AddDevelopmentEncryptionCertificate()
-                        .AddDevelopmentSigningCertificate();
-                }
-                else
-                {
-                    var encryptionCertPath = builder.Configuration["Dashboard:EncryptionCertificatePath"]
-                        ?? "server-encryption-certificate.pem";
-                    var encryptionKeyPath = builder.Configuration["Dashboard:EncryptionCertificateKeyPath"]
-                        ?? "server-encryption-key.pem";
-                    var signingCertPath = builder.Configuration["Dashboard:SigningCertificatePath"]
-                        ?? "server-signing-certificate.pem";
-                    var signingKeyPath = builder.Configuration["Dashboard:SigningCertificateKeyPath"]
-                        ?? "server-signing-key.pem";
-
-                    var encryptionCert = X509Certificate2.CreateFromPemFile(encryptionCertPath, encryptionKeyPath);
-                    var signingCert = X509Certificate2.CreateFromPemFile(signingCertPath, signingKeyPath);
-
-                    options
-                        .AddEncryptionCertificate(encryptionCert)
-                        .AddSigningCertificate(signingCert);
-                }
+                DashboardOAuthStateKeys.Configure(options, builder.Configuration, builder.Environment);
 
                 var aspnetcoreBuilder = options.UseAspNetCore()
                        .EnableRedirectionEndpointPassthrough()

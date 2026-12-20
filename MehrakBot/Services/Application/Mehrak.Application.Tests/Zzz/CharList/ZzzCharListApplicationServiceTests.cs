@@ -29,6 +29,7 @@ public class ZzzCharListApplicationServiceTests
 {
     private static readonly ZzzMetadataProvider Metadata = new();
     private TestDbContextFactory m_DbFactory = null!;
+    private Mock<ILogger<ZzzCharListApplicationService>> m_LoggerMock = null!;
 
     [SetUp]
     public void Setup()
@@ -65,8 +66,11 @@ public class ZzzCharListApplicationServiceTests
         }
     }
 
-    [Test]
-    public async Task ExecuteAsync_CharacterListApiError_ReturnsApiError()
+    [TestCase("Failed to retrieve character list data", "Failed to retrieve character list data")]
+    [TestCase("Failed at https://example.invalid/?token=CANARY", "<redacted>")]
+    [TestCase("Authorization: Bearer CANARY", "<redacted>")]
+    [TestCase(null, "<unavailable>")]
+    public async Task ExecuteAsync_CharacterListApiError_ReturnsApiError(string? message, string expectedMessage)
     {
         // Arrange
         var (service, characterApiMock, _, _, _, _, _, gameRoleApiMock, _) = SetupMocks();
@@ -75,7 +79,8 @@ public class ZzzCharListApplicationServiceTests
             .ReturnsAsync(Result<GameProfileDto>.Success(CreateTestProfile()));
 
         characterApiMock.Setup(x => x.GetAllCharactersAsync(It.IsAny<CharacterApiContext>()))
-            .ReturnsAsync(Result<IEnumerable<ZzzBasicAvatarData>>.Failure(StatusCode.ExternalServerError, "API Error"));
+            .ReturnsAsync(Result<IEnumerable<ZzzBasicAvatarData>>.Failure(StatusCode.ExternalServerError,
+                message, "https://user:CANARY@api.example.invalid/characters?uid=CANARY&token=CANARY#CANARY"));
 
         var context = CreateContext(1, 1ul, "test", ("server", Server.Asia.ToString()));
 
@@ -89,6 +94,86 @@ public class ZzzCharListApplicationServiceTests
             Assert.That(result.FailureReason, Is.EqualTo(CommandFailureReason.ApiError));
             Assert.That(result.Error!.Target, Is.EqualTo(CommandErrorTarget.CharacterList));
         }
+
+        var log = m_LoggerMock.Invocations.Single(x => x.Method.Name == nameof(ILogger.Log)
+            && x.Arguments[0] is LogLevel.Error);
+        var state = (IEnumerable<KeyValuePair<string, object?>>)log.Arguments[2]!;
+        var fields = state.ToDictionary();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(fields["Result"], Is.EqualTo(nameof(StatusCode.ExternalServerError)));
+            Assert.That(fields["RequestUri"], Is.EqualTo("https://api.example.invalid/characters"));
+            Assert.That(fields["ErrorMessage"], Is.EqualTo(expectedMessage));
+            Assert.That(state.ToString(), Does.Contain("Failed to fetch Character List for User 1, UID 1000000000"));
+            Assert.That(state.ToString(), Does.Not.Contain("CANARY"));
+        }
+    }
+
+    [TestCase(false, CommandErrorTarget.CharacterList)]
+    [TestCase(true, CommandErrorTarget.BangbooList)]
+    public async Task ExecuteAsync_ApiTimeout_ReturnsTimeoutWithExplicitTarget(bool failBuddyList,
+        CommandErrorTarget expectedTarget)
+    {
+        // Arrange
+        var (service, characterApiMock, buddyApiMock, _, _, _, _, gameRoleApiMock, _) = SetupMocks();
+
+        gameRoleApiMock.Setup(x => x.GetAsync(It.IsAny<GameRoleApiContext>()))
+            .ReturnsAsync(Result<GameProfileDto>.Success(CreateTestProfile()));
+
+        characterApiMock.Setup(x => x.GetAllCharactersAsync(It.IsAny<CharacterApiContext>()))
+            .ReturnsAsync(failBuddyList
+                ? Result<IEnumerable<ZzzBasicAvatarData>>.Success(CreateBasicCharacterList())
+                : Result<IEnumerable<ZzzBasicAvatarData>>.Failure(StatusCode.Timeout, "upstream timeout"));
+
+        buddyApiMock.Setup(x => x.GetAsync(It.IsAny<BaseHoYoApiContext>()))
+            .ReturnsAsync(Result<IEnumerable<ZzzBuddyData>>.Failure(StatusCode.Timeout, "upstream timeout"));
+
+        var context = CreateContext(1, 1ul, "test", ("server", Server.Asia.ToString()));
+
+        // Act
+        var result = await service.ExecuteAsync(context);
+
+        using (Assert.EnterMultipleScope())
+        {
+            // Assert
+            Assert.That(result.FailureReason, Is.EqualTo(CommandFailureReason.Timeout));
+            Assert.That(result.Error, Is.EqualTo(new CommandError(CommandErrorCode.Timeout, expectedTarget)));
+        }
+
+        VerifyErrorLogCount(Times.Never());
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task ExecuteAsync_ApiCancelledWithLiveToken_ReturnsTimeoutWithoutTarget(bool failBuddyList)
+    {
+        // Arrange
+        var (service, characterApiMock, buddyApiMock, _, _, _, _, gameRoleApiMock, _) = SetupMocks();
+
+        gameRoleApiMock.Setup(x => x.GetAsync(It.IsAny<GameRoleApiContext>()))
+            .ReturnsAsync(Result<GameProfileDto>.Success(CreateTestProfile()));
+
+        characterApiMock.Setup(x => x.GetAllCharactersAsync(It.IsAny<CharacterApiContext>()))
+            .ReturnsAsync(failBuddyList
+                ? Result<IEnumerable<ZzzBasicAvatarData>>.Success(CreateBasicCharacterList())
+                : Result<IEnumerable<ZzzBasicAvatarData>>.Failure(StatusCode.Cancelled, "upstream cancelled"));
+
+        buddyApiMock.Setup(x => x.GetAsync(It.IsAny<BaseHoYoApiContext>()))
+            .ReturnsAsync(Result<IEnumerable<ZzzBuddyData>>.Failure(StatusCode.Cancelled, "upstream cancelled"));
+
+        var context = CreateContext(1, 1ul, "test", ("server", Server.Asia.ToString()));
+
+        // Act
+        var result = await service.ExecuteAsync(context);
+
+        using (Assert.EnterMultipleScope())
+        {
+            // Assert
+            Assert.That(result.FailureReason, Is.EqualTo(CommandFailureReason.Timeout));
+            Assert.That(result.Error, Is.EqualTo(new CommandError(CommandErrorCode.Timeout, CommandErrorTarget.None)));
+        }
+
+        VerifyErrorLogCount(Times.Never());
     }
 
     [Test]
@@ -315,7 +400,7 @@ public class ZzzCharListApplicationServiceTests
         var imageUpdaterMock = new Mock<IImageUpdaterService>();
         var gameRoleApiMock = new Mock<IApiService<GameProfileDto, GameRoleApiContext>>();
         var attachmentStorageMock = new Mock<IAttachmentStorageService>();
-        var loggerMock = new Mock<ILogger<ZzzCharListApplicationService>>();
+        m_LoggerMock = new Mock<ILogger<ZzzCharListApplicationService>>();
 
         var userContext = m_DbFactory.CreateDbContext<UserDbContext>();
 
@@ -332,10 +417,21 @@ public class ZzzCharListApplicationServiceTests
             gameRoleApiMock.Object,
             userContext,
             attachmentStorageMock.Object,
-            loggerMock.Object);
+            m_LoggerMock.Object);
 
         return (service, characterApiMock, buddyApiMock, characterCacheMock, imageUpdaterMock, cardServiceMock,
             attachmentStorageMock, gameRoleApiMock, userContext);
+    }
+
+    private void VerifyErrorLogCount(Times times)
+    {
+        m_LoggerMock.Verify(x => x.Log(
+                LogLevel.Error,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((_, _) => true),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            times);
     }
 
     private static IApplicationContext CreateContext(ulong userId, ulong ltUid, string lToken, params (string Key, object Value)[] parameters)

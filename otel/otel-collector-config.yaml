@@ -6,24 +6,6 @@ receivers:
       http:
         endpoint: 0.0.0.0:4318
 
-  # Replacement for node_exporter
-  hostmetrics:
-    root_path: /hostfs
-    collection_interval: 30s
-    scrapers:
-      cpu:
-        metrics:
-          system.cpu.utilization:
-            enabled: true
-      memory:
-        metrics:
-          system.memory.limit:
-            enabled: true
-      network:
-      disk:
-      load:
-      processes:
-
 exporters:
   clickhouse:
     endpoint: tcp://clickhouse:9000
@@ -38,7 +20,7 @@ service:
       exporters: [clickhouse]
 
     metrics:
-      receivers: [otlp, hostmetrics]
+      receivers: [otlp]
       exporters: [clickhouse]
 
     logs:

@@ -9,6 +9,7 @@
   </Folder>
   <Folder Name="/Services/">
     <Project Path="Services/Mehrak.ServiceDefaults/Mehrak.ServiceDefaults.csproj" />
+    <Project Path="Services/Mehrak.ServiceDefaults.Tests/Mehrak.ServiceDefaults.Tests.csproj" />
   </Folder>
   <Folder Name="/Services/Application/">
     <Project Path="Services/Application/Mehrak.Application.Tests/Mehrak.Application.Tests.csproj" />

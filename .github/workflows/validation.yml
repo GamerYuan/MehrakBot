@@ -14,11 +14,11 @@ on:
 jobs:
   build-and-test:
     name: Build & Test
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
           submodules: false
@@ -50,9 +50,9 @@ jobs:
         run: printf '%s' "$SIXLABORS_LICENSE" > MehrakBot/sixlabors.lic
 
       - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v3
+        uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: "10.0.x"
+          global-json-file: MehrakBot/global.json
 
       - name: Restore dependencies
         working-directory: ./MehrakBot
@@ -69,9 +69,32 @@ jobs:
           LOCALSTACK_AUTH_TOKEN: ${{ secrets.LOCALSTACK_AUTH_TOKEN }}
 
       - name: Upload test output artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-output-images
-          path: MehrakBot/Services/Application/Mehrak.Application.Tests/bin/Debug/net10.0/Output/
+          path: MehrakBot/Services/Application/Mehrak.Application.Tests/bin/Debug/net11.0/Output/
           if-no-files-found: ignore
+
+  mtls-linux:
+    name: mTLS Linux (ML-DSA-87)
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          submodules: false
+          persist-credentials: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: MehrakBot/global.json
+
+      - name: Run mTLS Linux fixture
+        working-directory: ./MehrakBot
+        env:
+          MEHRAK_MTLS_FIXTURE_STRICT: "true"
+        run: dotnet test Services/Mehrak.ServiceDefaults.Tests/Mehrak.ServiceDefaults.Tests.csproj --configuration Release
