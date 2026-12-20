@@ -1,0 +1,385 @@
+﻿name: mehrakcore
+services:
+  bot:
+    image: ghcr.io/gameryuan/mehrakbot/mehrak-bot:${VERSION:?Set VERSION to a published release in Dokploy}
+    restart: unless-stopped
+    build:
+      context: ./MehrakBot
+      dockerfile: Services/Bot/Dockerfile
+      args:
+        VERSION: ${VERSION:?Set VERSION to a published release in Dokploy}
+    depends_on:
+      application:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      seaweed-s3:
+        condition: service_healthy
+    networks:
+      - mehrak-network
+    secrets:
+      - mtls-ca
+      - mtls-bot
+    environment:
+      - DOTNET_ENVIRONMENT=Production
+      - Discord__Token=${DISCORD_TOKEN}
+      - ConnectionStrings__redis=redis:6379,password=${REDIS_PASSWORD}
+      - ConnectionStrings__mehrakdb=Host=postgres;Port=5432;Database=${POSTGRES_DB:?Set POSTGRES_DB to the target database name};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      # Optional least-privilege runtime role; falls back to the bootstrap credentials when unset.
+      - ConnectionStrings__mehrakdb_runtime=Host=postgres;Port=5432;Database=${POSTGRES_DB:?Set POSTGRES_DB to the target database name};Username=${POSTGRES_RUNTIME_USER:-${POSTGRES_USER}};Password=${POSTGRES_RUNTIME_PASSWORD:-${POSTGRES_PASSWORD}}
+      - ConnectionStrings__application=${APPLICATION_CONNECTION_STRING:-https://application:12000}
+      - Mtls__CertificatePath=/run/secrets/mtls-bot
+      - Mtls__CaCertificatePath=/run/secrets/mtls-ca
+      - Mtls__CertificatePassword=${MTLS_CERTIFICATE_PASSWORD:?Set MTLS_CERTIFICATE_PASSWORD in Dokploy}
+      - ClickHouse__Username=${CLICKHOUSE_USER}
+      - ClickHouse__Password=${CLICKHOUSE_PASSWORD}
+      - Storage__SecretKey=${SEAWEED_SECRET_KEY}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - OTEL_SERVICE_NAME=MehrakBot
+      - OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=Delta
+      - Logging__LogLevel__Default=Information
+      - Logging__LogLevel__Microsoft.AspNetCore=Warning
+
+  dashboard:
+    image: ghcr.io/gameryuan/mehrakbot/mehrak-dashboard:${VERSION:?Set VERSION to a published release in Dokploy}
+    restart: unless-stopped
+    build:
+      context: ./MehrakBot
+      dockerfile: Services/Dashboard/Dockerfile
+      args:
+        VERSION: ${VERSION:?Set VERSION to a published release in Dokploy}
+      secrets:
+        - sixlabors-license
+    depends_on:
+      application:
+        condition: service_healthy
+      image-processor:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      seaweed-s3:
+        condition: service_healthy
+    networks:
+      - mehrak-network
+      - seaweed-network
+    secrets:
+      - mtls-ca
+      - mtls-dashboard
+      - dashboard-oauth-state-encryption-key
+      - dashboard-oauth-state-signing-key
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_URLS=http://*:5000
+      - Dashboard__AdminDiscordId=${DASHBOARD_ADMIN_DISCORD_ID}
+      - Dashboard__Origin=${DASHBOARD_ORIGIN}
+      - Dashboard__OAuthState__EncryptionKeyPath=/run/secrets/dashboard-oauth-state-encryption-key
+      - Dashboard__OAuthState__SigningKeyPath=/run/secrets/dashboard-oauth-state-signing-key
+      - Discord__ClientId=${DISCORD_CLIENT_ID}
+      - Discord__ClientSecret=${DISCORD_CLIENT_SECRET}
+      - SeaweedFiler__BaseUrl=http://seaweed-filer:8888
+      - ConnectionStrings__redis=redis:6379,password=${REDIS_PASSWORD}
+      - ConnectionStrings__mehrakdb=Host=postgres;Port=5432;Database=${POSTGRES_DB:?Set POSTGRES_DB to the target database name};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      # Optional least-privilege runtime role; falls back to the bootstrap credentials when unset.
+      - ConnectionStrings__mehrakdb_runtime=Host=postgres;Port=5432;Database=${POSTGRES_DB:?Set POSTGRES_DB to the target database name};Username=${POSTGRES_RUNTIME_USER:-${POSTGRES_USER}};Password=${POSTGRES_RUNTIME_PASSWORD:-${POSTGRES_PASSWORD}}
+      - ConnectionStrings__application=${APPLICATION_CONNECTION_STRING:-https://application:12000}
+      - ConnectionStrings__image-processor=${IMAGE_PROCESSOR_CONNECTION_STRING:-https://image-processor:13000}
+      - Mtls__CertificatePath=/run/secrets/mtls-dashboard
+      - Mtls__CaCertificatePath=/run/secrets/mtls-ca
+      - Mtls__CertificatePassword=${MTLS_CERTIFICATE_PASSWORD:?Set MTLS_CERTIFICATE_PASSWORD in Dokploy}
+      - Storage__SecretKey=${SEAWEED_SECRET_KEY}
+      - AssetCleanup__BackupBucket=${ASSET_CLEANUP_BACKUP_BUCKET:-mehrak-asset-backups}
+      - AssetCleanup__BackupPrefix=${ASSET_CLEANUP_BACKUP_PREFIX:-asset-cleanup}
+      - Nginx__KnownProxy=${NGINX_KNOWN_PROXY}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - OTEL_SERVICE_NAME=MehrakDashboard
+      - OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=Delta
+      - Logging__LogLevel__Default=Information
+      - Logging__LogLevel__Microsoft.AspNetCore=Warning
+
+  application:
+    image: ghcr.io/gameryuan/mehrakbot/mehrak-application:${VERSION:?Set VERSION to a published release in Dokploy}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "5", "http://127.0.0.1:12001/health/ready"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 60s
+    build:
+      context: ./MehrakBot
+      dockerfile: Services/Application/Dockerfile
+      args:
+        VERSION: ${VERSION:?Set VERSION to a published release in Dokploy}
+      secrets:
+        - sixlabors-license
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      seaweed-s3:
+        condition: service_healthy
+    networks:
+      - mehrak-network
+    secrets:
+      - mtls-ca
+      - mtls-application
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - Mtls__CertificatePath=/run/secrets/mtls-application
+      - Mtls__CaCertificatePath=/run/secrets/mtls-ca
+      - Mtls__CertificatePassword=${MTLS_CERTIFICATE_PASSWORD:?Set MTLS_CERTIFICATE_PASSWORD in Dokploy}
+      - Mtls__Server__ListenPort=12000
+      - Mtls__Server__HealthPort=12001
+      - ConnectionStrings__redis=redis:6379,password=${REDIS_PASSWORD}
+      - ConnectionStrings__mehrakdb=Host=postgres;Port=5432;Database=${POSTGRES_DB:?Set POSTGRES_DB to the target database name};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      # Optional least-privilege runtime role; falls back to the bootstrap credentials when unset.
+      - ConnectionStrings__mehrakdb_runtime=Host=postgres;Port=5432;Database=${POSTGRES_DB:?Set POSTGRES_DB to the target database name};Username=${POSTGRES_RUNTIME_USER:-${POSTGRES_USER}};Password=${POSTGRES_RUNTIME_PASSWORD:-${POSTGRES_PASSWORD}}
+      - ConnectionStrings__image-processor=${IMAGE_PROCESSOR_CONNECTION_STRING:-https://image-processor:13000}
+      - Storage__SecretKey=${SEAWEED_SECRET_KEY}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - OTEL_SERVICE_NAME=MehrakApplication
+      - OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=Delta
+      - Logging__LogLevel__Default=Information
+      - Logging__LogLevel__Microsoft.AspNetCore=Warning
+
+  image-processor:
+    image: ghcr.io/gameryuan/mehrakbot/mehrak-image-processor:${VERSION:?Set VERSION to a published release in Dokploy}
+    restart: unless-stopped
+    build:
+      context: ./MehrakBot
+      dockerfile: Services/ImageProcessor/Dockerfile
+      args:
+        BASE_IMAGE_TAG: ${BASE_IMAGE_TAG:-dotnet11-opencv-4.13.0-ocvsharp-4.13.0.20260627}
+        VERSION: ${VERSION:?Set VERSION to a published release in Dokploy}
+    depends_on:
+      seaweed-s3:
+        condition: service_healthy
+    networks:
+      - mehrak-network
+    secrets:
+      - mtls-ca
+      - mtls-image-processor
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - Mtls__CertificatePath=/run/secrets/mtls-image-processor
+      - Mtls__CaCertificatePath=/run/secrets/mtls-ca
+      - Mtls__CertificatePassword=${MTLS_CERTIFICATE_PASSWORD:?Set MTLS_CERTIFICATE_PASSWORD in Dokploy}
+      - Mtls__Server__ListenPort=13000
+      - Mtls__Server__HealthPort=13001
+      - NsfwClassifier__NsfwThreshold=${NSFW_THRESHOLD:-0.7}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - OTEL_SERVICE_NAME=MehrakImageProcessor
+      - OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=Delta
+      - Logging__LogLevel__Default=Information
+      - Logging__LogLevel__Microsoft.AspNetCore=Warning
+
+  postgres:
+    image: postgres:18.3
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - pgdata:/data/postgres
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB:?Set POSTGRES_DB to the target database name}
+      - PGDATA=/data/postgres
+    networks:
+      - mehrak-network
+
+  redis:
+    image: redis:8.6
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a ${REDIS_PASSWORD} ping | grep PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
+    networks:
+      - mehrak-network
+
+  grafana:
+    image: grafana/grafana:12.3
+    container_name: grafana
+    restart: unless-stopped
+    expose:
+      - "3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+    environment:
+      - GODEBUG=multipathtcp=0
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set to a strong value}
+      - GF_SERVER_DOMAIN=${GRAFANA_DOMAIN}
+      - GF_SERVER_ROOT_URL=https://${GRAFANA_DOMAIN}
+      - GF_SECURITY_COOKIE_SECURE=true
+      - GF_SECURITY_STRICT_TRANSPORT_SECURITY=true
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_SECURITY_COOKIE_SAMESITE=strict
+    networks:
+      - mehrak-network
+
+  seaweed-master:
+    image: chrislusf/seaweedfs:4.35
+    command: "master -mdir=/data -ip=seaweed-master -ip.bind=0.0.0.0"
+    restart: unless-stopped
+    expose:
+      - "9333"
+      - "19333"
+    volumes:
+      - seaweed_master_data:/data
+    environment:
+      - GODEBUG=multipathtcp=0
+    networks:
+      - mehrak-network
+      - seaweed-network
+
+  seaweed-volume:
+    image: chrislusf/seaweedfs:4.35
+    command: "volume -mserver=seaweed-master:9333 -dir=/data -ip=seaweed-volume -preStopSeconds=1"
+    restart: unless-stopped
+    depends_on:
+      - seaweed-master
+    expose:
+      - "8080"
+      - "18080"
+    volumes:
+      - seaweed_volume_data:/data
+    environment:
+      - GODEBUG=multipathtcp=0
+    networks:
+      - seaweed-network
+
+  seaweed-filer:
+    image: chrislusf/seaweedfs:4.35
+    command: 'filer -master="seaweed-master:9333" -ip=seaweed-filer'
+    restart: unless-stopped
+    depends_on:
+      - seaweed-master
+      - seaweed-volume
+    expose:
+      - "8888"
+      - "18888"
+    volumes:
+      - seaweed_filer_data:/data
+    environment:
+      - GODEBUG=multipathtcp=0
+    networks:
+      - seaweed-network
+
+  seaweed-s3:
+    image: chrislusf/seaweedfs:4.35
+    command: 's3 -filer="seaweed-filer:8888" -ip.bind=0.0.0.0 -port=8333 -config=/etc/seaweedfs/s3.json'
+    restart: unless-stopped
+    depends_on:
+      - seaweed-filer
+    expose:
+      - "8333"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8333/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - ../files/s3.json:/etc/seaweedfs/s3.json:ro
+    environment:
+      - GODEBUG=multipathtcp=0
+    networks:
+      - seaweed-network
+      - mehrak-network
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.2
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "clickhouse-client",
+          "--password",
+          "${CLICKHOUSE_PASSWORD}",
+          "--query",
+          "SELECT 1",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse/
+      - clickhouse_logs:/var/log/clickhouse-server/
+    environment:
+      - CLICKHOUSE_USER=${CLICKHOUSE_USER}
+      - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD}
+      - CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1
+    networks:
+      - mehrak-network
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.154.0
+    command: ["--config=/etc/otel-collector-config.yaml", "--config=/etc/otel-hostmetrics.yaml"]
+    volumes:
+      - ${OTEL_CONFIG_DIR:-./otel}/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+      - ${OTEL_CONFIG_DIR:-./otel}/otel-hostmetrics.yaml:/etc/otel-hostmetrics.yaml:ro
+      # Hostmetrics uses root_path /hostfs, so only the
+      # proc/sys mounts are required. The host root filesystem is intentionally
+      # not mounted.
+      - /proc:/hostfs/proc:ro
+      - /sys:/hostfs/sys:ro
+    environment:
+      - GODEBUG=multipathtcp=0
+      - HOST_PROC=/hostfs/proc
+      - HOST_SYS=/hostfs/sys
+      - HOST_ETC=/hostfs/etc
+      - HOST_VAR=/hostfs/var
+      - HOST_RUN=/hostfs/run
+      - HOST_DEV=/hostfs/dev
+      - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD}
+      - CLICKHOUSE_USER=${CLICKHOUSE_USER}
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    networks:
+      - mehrak-network
+
+networks:
+  mehrak-network:
+    driver: bridge
+  seaweed-network:
+    driver: bridge
+
+secrets:
+  sixlabors-license:
+    file: ./MehrakBot/sixlabors.lic
+  mtls-ca:
+    file: ../files/certificates/mtls/ca.pem
+  mtls-bot:
+    file: ../files/certificates/mtls/bot.p12
+  mtls-dashboard:
+    file: ../files/certificates/mtls/dashboard.p12
+  mtls-application:
+    file: ../files/certificates/mtls/application.p12
+  mtls-image-processor:
+    file: ../files/certificates/mtls/image-processor.p12
+  dashboard-oauth-state-encryption-key:
+    file: ../files/certificates/dashboard-oauth-state-encryption.key
+  dashboard-oauth-state-signing-key:
+    file: ../files/certificates/dashboard-oauth-state-signing.key
+
+volumes:
+  pgdata:
+  redis_data:
+  grafana-data:
+  clickhouse_data:
+  clickhouse_logs:
+  seaweed_master_data:
+  seaweed_volume_data:
+  seaweed_filer_data:

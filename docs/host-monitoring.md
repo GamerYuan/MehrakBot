@@ -6,6 +6,8 @@ On a native Linux Docker host, use the monitoring override with the base Compose
 docker compose --env-file .env.local -f docker-compose.yml -f docker-compose.host-monitoring.yml up -d
 ```
 
+Compose defaults to `./otel`. For Dokploy, set `OTEL_CONFIG_DIR=../files/otel` in `.env` and place `otel-collector-config.yaml`, `otel-hostmetrics.yaml` and `otel-host-monitor-config.yaml` there.
+
 Use Docker Engine 28 or newer on Linux kernel 5.12 or newer so Docker makes existing submounts read-only. The override requires host networking and a shared or slave root mount (`findmnt -no PROPAGATION /`). It is not intended to measure the Windows or macOS host behind Docker Desktop. Recreate `otel-host-monitor` after adding host mounts; mounts propagated after startup may not inherit the read-only flag.
 
 The host monitor replaces the bridge collector's host scraper and forwards metrics every 30 seconds via loopback OTLP (`127.0.0.1:14317`). The bridge collector continues exporting to ClickHouse. App telemetry endpoints and pipelines are unchanged.

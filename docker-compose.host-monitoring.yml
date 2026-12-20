@@ -2,7 +2,7 @@ services:
   otel-collector:
     command: ["--config=/etc/otel-collector-config.yaml"]
     volumes: !override
-      - ./otel/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+      - ${OTEL_CONFIG_DIR:-./otel}/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
     ports:
       - "127.0.0.1:14317:4317"
 
@@ -16,8 +16,8 @@ services:
     read_only: true
     restart: unless-stopped
     volumes:
-      - ./otel/otel-hostmetrics.yaml:/etc/otel-hostmetrics.yaml:ro
-      - ./otel/otel-host-monitor-config.yaml:/etc/otel-host-monitor-config.yaml:ro
+      - ${OTEL_CONFIG_DIR:-./otel}/otel-hostmetrics.yaml:/etc/otel-hostmetrics.yaml:ro
+      - ${OTEL_CONFIG_DIR:-./otel}/otel-host-monitor-config.yaml:/etc/otel-host-monitor-config.yaml:ro
       - type: bind
         source: /
         target: /hostfs
