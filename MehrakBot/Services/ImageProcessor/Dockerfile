@@ -2,13 +2,15 @@ ARG BASE_IMAGE_TAG=dotnet11-opencv-4.13.0-ocvsharp-4.13.0.20260627
 FROM ghcr.io/gameryuan/mehrakbot/mehrak-app-base:${BASE_IMAGE_TAG} AS build
 WORKDIR /app
 
-COPY . .
+COPY --parents global.json NuGet.config Directory.Build.props Directory.Build.targets \
+    Common/*/*.csproj Services/Mehrak.ServiceDefaults/*.csproj Services/ImageProcessor/*/*.csproj ./
+RUN dotnet restore --runtime linux-x64 Services/ImageProcessor/Mehrak.ImageProcessor/Mehrak.ImageProcessor.csproj
 
+COPY --parents .editorconfig Common Services/Mehrak.ServiceDefaults Services/ImageProcessor ./
 ARG ASPNETCORE_ENVIRONMENT=Production
 ARG VERSION=0.0.0
 
-RUN dotnet restore --runtime linux-x64 Services/ImageProcessor/Mehrak.ImageProcessor/Mehrak.ImageProcessor.csproj
-RUN dotnet publish Services/ImageProcessor/Mehrak.ImageProcessor/Mehrak.ImageProcessor.csproj \
+RUN dotnet publish --no-restore Services/ImageProcessor/Mehrak.ImageProcessor/Mehrak.ImageProcessor.csproj \
     -c $([ "$ASPNETCORE_ENVIRONMENT" = "Development" ] && echo "Debug" || echo "Release" ) \
     -r linux-x64 \
     -p:Version=$VERSION \
