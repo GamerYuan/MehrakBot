@@ -62,6 +62,7 @@ public static class GameApiServiceCollectionExtension
 
         // Zenless Zone Zero services
         services.AddSingleton<IApiService<GameApiResponse<ZzzAssaultData>, BaseHoYoApiContext>, ZzzAssaultApiService>();
+        services.AddSingleton<IApiService<GameApiResponse<ZzzZenkovData>, BaseHoYoApiContext>, ZzzZenkovApiService>();
         services.AddSingleton<IApiService<GameApiResponse<ZzzAnnihilationData>, BaseHoYoApiContext>, ZzzAnnihilationApiService>();
         services
             .AddSingleton<ICharacterApiService<ZzzBasicAvatarData, ZzzFullAvatarData, CharacterApiContext>,

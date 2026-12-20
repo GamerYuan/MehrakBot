@@ -70,6 +70,7 @@ internal static partial class CommandOutcomePresenter
             EndgameMode.ShiyuDefense => "Shiyu Defense",
             EndgameMode.DeadlyAssault => "Deadly Assault",
             EndgameMode.AnnihilationSimulacrum => "Annihilation Simulacrum",
+            EndgameMode.ZenkovAbstract => "Enigma of the Labyrinth",
             EndgameMode.SimulatedBattleTrial => "Simulated Battle Trial",
             EndgameMode.Arcana => "Lunar Arcana",
             _ => "Unknown"
@@ -80,9 +81,12 @@ internal static partial class CommandOutcomePresenter
             return new([new CommandText($"{mode} is not unlocked")], false,
                 outcome.Mode != EndgameMode.ImaginariumTheater);
         if (outcome.State == OperationOutcome.Empty)
-            return PrivateText(outcome.Mode == EndgameMode.Arcana
-                ? "No Lunar Arcana collection data found"
-                : $"No clear records found for {mode}{floor}");
+            return PrivateText(outcome.Mode switch
+            {
+                EndgameMode.Arcana => "No Lunar Arcana collection data found",
+                EndgameMode.ZenkovAbstract => "No Enigma of the Labyrinth records found",
+                _ => $"No clear records found for {mode}{floor}"
+            });
         if (outcome.Image == null)
             return PrivateText(SafeErrorText(null));
 

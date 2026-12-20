@@ -1,0 +1,27 @@
+{
+  "abyss_unlock": true,
+  "abyss_duty": null,
+  "season_unlock": false,
+  "season_data": null,
+  "map_list": [
+    {
+      "map_name": "Janus Illusion",
+      "leave_percent": 5714,
+      "max_price": "9.56M",
+      "max_rank": 42,
+      "hell_unlock": true,
+      "is_challenge": true,
+      "is_show_percent": false
+    },
+    {
+      "map_name": "Suburbs Illusion",
+      "leave_percent": 0,
+      "max_price": "",
+      "max_rank": 0,
+      "hell_unlock": false,
+      "is_challenge": false,
+      "is_show_percent": false
+    }
+  ],
+  "collection_data": null
+}
