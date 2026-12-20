@@ -150,12 +150,14 @@ public class CommandResultMappingTests
     }
 
     [Test]
-    public void ArcanaEnumAdditions_AppendWireNumbersAndRoundtrip()
+    public void EndgameEnumAdditions_AppendWireNumbersAndRoundtrip()
     {
         Assert.Multiple(() =>
         {
-            Assert.That(System.Enum.GetValues<EndgameMode>().Select(x => (int)x), Is.EqualTo(Enumerable.Range(0, 12)));
-            Assert.That(System.Enum.GetValues<CommandErrorTarget>().Select(x => (int)x), Is.EqualTo(Enumerable.Range(0, 23)));
+            Assert.That(System.Enum.GetValues<EndgameMode>().Select(x => (int)x), Is.EqualTo(Enumerable.Range(0, 13)));
+            Assert.That(System.Enum.GetValues<CommandErrorTarget>().Select(x => (int)x), Is.EqualTo(Enumerable.Range(0, 24)));
+            Assert.That((int)EndgameMode.AnnihilationSimulacrum, Is.EqualTo((int)Proto.EndgameMode.AnnihilationSimulacrum));
+            Assert.That((int)CommandErrorTarget.AnnihilationSimulacrum, Is.EqualTo((int)Proto.CommandErrorTarget.AnnihilationSimulacrum));
             Assert.That((int)EndgameMode.Arcana, Is.EqualTo((int)Proto.EndgameMode.Arcana));
             Assert.That((int)CommandErrorTarget.Arcana, Is.EqualTo((int)Proto.CommandErrorTarget.Arcana));
         });

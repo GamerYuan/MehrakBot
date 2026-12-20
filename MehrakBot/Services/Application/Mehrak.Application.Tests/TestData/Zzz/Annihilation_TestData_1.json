@@ -1,0 +1,182 @@
+{
+  "start_time": {
+    "year": 2026,
+    "month": 10,
+    "day": 21,
+    "hour": 6,
+    "minute": 0,
+    "second": 0
+  },
+  "end_time": {
+    "year": 2027,
+    "month": 1,
+    "day": 13,
+    "hour": 5,
+    "minute": 59,
+    "second": 59
+  },
+  "list": [
+    {
+      "rank": 294,
+      "star": 4,
+      "challenge_time": {
+        "year": 0,
+        "month": 0,
+        "day": 0,
+        "hour": 0,
+        "minute": 1,
+        "second": 43
+      },
+      "boss": {
+        "icon": "https://act-webstatic.hoyoverse.com/darkmatter/nap/prod_gf_cn/item_icon_u140pe/dba7140aa97da0a3a61d25b99c686613.png",
+        "name": "Haytor",
+        "medal": {
+          "medal_icon": "https://act-webstatic.hoyoverse.com/darkmatter/nap/prod_gf_cn/item_icon_u140pe/e30df5e626d86e477a67888349278f90.png",
+          "medal_id": 17001,
+          "is_no_injured": true
+        }
+      },
+      "avatar_list": [
+        {
+          "id": 1091,
+          "level": 60,
+          "element_type": 202,
+          "avatar_profession": 3,
+          "rarity": "S",
+          "rank": 6,
+          "role_square_url": "https://act-webstatic.hoyoverse.com/game_record/zzzv2/role_square_avatar/role_square_avatar_1091.png",
+          "sub_element_type": 1
+        },
+        {
+          "id": 1091,
+          "level": 60,
+          "element_type": 202,
+          "avatar_profession": 3,
+          "rarity": "S",
+          "rank": 6,
+          "role_square_url": "https://act-webstatic.hoyoverse.com/game_record/zzzv2/role_square_avatar/role_square_avatar_1091.png",
+          "sub_element_type": 1
+        },
+        {
+          "id": 1011,
+          "level": 60,
+          "element_type": 203,
+          "avatar_profession": 2,
+          "rarity": "A",
+          "rank": 0,
+          "role_square_url": "https://act-webstatic.hoyoverse.com/game_record/zzzv2/role_square_avatar/role_square_avatar_1011.png",
+          "sub_element_type": 0
+        }
+      ]
+    },
+    {
+      "rank": 371,
+      "star": 4,
+      "challenge_time": {
+        "year": 0,
+        "month": 0,
+        "day": 0,
+        "hour": 0,
+        "minute": 1,
+        "second": 35
+      },
+      "boss": {
+        "icon": "https://act-webstatic.hoyoverse.com/darkmatter/nap/prod_gf_cn/item_icon_u140pe/88cde1fca8bc2512fd2b00270e189c87.png",
+        "name": "Infernal Revenant",
+        "medal": {
+          "medal_icon": "https://act-webstatic.hoyoverse.com/darkmatter/nap/prod_gf_cn/item_icon_u140pe/c412714daaa94fbc172aa904755c3d9a.png",
+          "medal_id": 17002,
+          "is_no_injured": true
+        }
+      },
+      "avatar_list": [
+        {
+          "id": 1091,
+          "level": 60,
+          "element_type": 202,
+          "avatar_profession": 3,
+          "rarity": "S",
+          "rank": 6,
+          "role_square_url": "https://act-webstatic.hoyoverse.com/game_record/zzzv2/role_square_avatar/role_square_avatar_1091.png",
+          "sub_element_type": 1
+        },
+        {
+          "id": 1091,
+          "level": 60,
+          "element_type": 202,
+          "avatar_profession": 3,
+          "rarity": "S",
+          "rank": 6,
+          "role_square_url": "https://act-webstatic.hoyoverse.com/game_record/zzzv2/role_square_avatar/role_square_avatar_1091.png",
+          "sub_element_type": 1
+        },
+        {
+          "id": 1011,
+          "level": 60,
+          "element_type": 203,
+          "avatar_profession": 2,
+          "rarity": "A",
+          "rank": 0,
+          "role_square_url": "https://act-webstatic.hoyoverse.com/game_record/zzzv2/role_square_avatar/role_square_avatar_1011.png",
+          "sub_element_type": 0
+        }
+      ]
+    },
+    {
+      "rank": 260,
+      "star": 4,
+      "challenge_time": {
+        "year": 0,
+        "month": 0,
+        "day": 0,
+        "hour": 0,
+        "minute": 1,
+        "second": 15
+      },
+      "boss": {
+        "icon": "https://act-webstatic.hoyoverse.com/darkmatter/nap/prod_gf_cn/item_icon_u140pe/cec858fc8a44681d1046a64d3fcc189c.png",
+        "name": "Sacrifice - Heretic Jester",
+        "medal": {
+          "medal_icon": "https://act-webstatic.hoyoverse.com/darkmatter/nap/prod_gf_cn/item_icon_u140pe/48b32809ba59136b7914e6f3b5f0b7db.png",
+          "medal_id": 17003,
+          "is_no_injured": true
+        }
+      },
+      "avatar_list": [
+        {
+          "id": 1091,
+          "level": 60,
+          "element_type": 202,
+          "avatar_profession": 3,
+          "rarity": "S",
+          "rank": 6,
+          "role_square_url": "https://act-webstatic.hoyoverse.com/game_record/zzzv2/role_square_avatar/role_square_avatar_1091.png",
+          "sub_element_type": 1
+        },
+        {
+          "id": 1091,
+          "level": 60,
+          "element_type": 202,
+          "avatar_profession": 3,
+          "rarity": "S",
+          "rank": 6,
+          "role_square_url": "https://act-webstatic.hoyoverse.com/game_record/zzzv2/role_square_avatar/role_square_avatar_1091.png",
+          "sub_element_type": 1
+        },
+        {
+          "id": 1011,
+          "level": 60,
+          "element_type": 203,
+          "avatar_profession": 2,
+          "rarity": "A",
+          "rank": 0,
+          "role_square_url": "https://act-webstatic.hoyoverse.com/game_record/zzzv2/role_square_avatar/role_square_avatar_1011.png",
+          "sub_element_type": 0
+        }
+      ]
+    }
+  ],
+  "unlock": true,
+  "refresh_time": 2360409,
+  "end_ts_over_42_days": false
+}

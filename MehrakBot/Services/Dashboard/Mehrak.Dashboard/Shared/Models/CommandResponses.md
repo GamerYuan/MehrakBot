@@ -1,7 +1,7 @@
 ﻿# Dashboard command response contract
 
-The existing POST routes are unchanged: Genshin character/charlist/abyss/theater/stygian/arcana;
-HSR character/charlist/moc/pf/as/aa; ZZZ character/charlist/shiyu/da/tower; HI3 battlesuit.
+Supported POST routes: Genshin character/charlist/abyss/theater/stygian/arcana;
+HSR character/charlist/moc/pf/as/aa; ZZZ character/charlist/shiyu/da/as/tower; HI3 battlesuit.
 No notes, redemption or check-in route is added.
 
 JSON properties use camelCase. All enum values are **strings using the
@@ -35,7 +35,7 @@ responses have null storage keys. Floor and both cycle instants are independentl
 nullable; Tower (`SimulatedBattleTrial`) and Arcana have no cycle, and Arcana also
 has no floor. Modes are `SpiralAbyss`, `ImaginariumTheater`, `StygianOnslaught`,
 `MemoryOfChaos`, `PureFiction`, `ApocalypticShadow`, `AnomalyArbitration`,
-`ShiyuDefense`, `DeadlyAssault`, `SimulatedBattleTrial`, `Arcana`. Game values for
+`ShiyuDefense`, `DeadlyAssault`, `AnnihilationSimulacrum`, `SimulatedBattleTrial`, `Arcana`. Game values for
 these routes are `Genshin`, `HonkaiStarRail`, `ZenlessZoneZero` and (character only)
 `HonkaiImpact3`.
 

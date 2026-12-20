@@ -38,8 +38,13 @@ internal static class AvatarImageUtility
 
     public static void DrawStyledAvatarImage(this ZzzAvatar avatar, DrawingCanvas canvas, Point location, string text = "")
     {
-        AvatarImageRenderer.DrawStyledAvatar(canvas, avatar.AvatarImage, location,
-            MapRarity(avatar.Rarity), avatar.Level, Style, avatar.Rank, text);
+        DrawStyledAvatarImage(canvas, location, avatar.AvatarImage, avatar.Rarity, avatar.Level, avatar.Rank, text);
+    }
+
+    internal static void DrawStyledAvatarImage(DrawingCanvas canvas, Point location, Image image,
+        char rarity, int level, int rank, string text = "")
+    {
+        AvatarImageRenderer.DrawStyledAvatar(canvas, image, location, MapRarity(rarity), level, Style, rank, text);
     }
 
     public static void DrawStyledBuddyImage(DrawingCanvas canvas, Point position, Image buddyImage)
