@@ -14,7 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      pull-requests: write
+      pull-requests: read
+      id-token: write
     env:
       GH_REPO: ${{ github.repository }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -45,6 +46,8 @@ jobs:
             headers: {
               'Authorization': `Bearer ${process.env.OPENCODE_API_KEY}`,
               'Content-Type': 'application/json',
+              'User-Agent': 'mehrakbot-pr-review/1.0',
+              'x-opencode-session': `mehrakbot-review-${process.env.GITHUB_RUN_ID}`,
             },
             body: JSON.stringify({
               model: model.id,
@@ -57,7 +60,12 @@ jobs:
               ],
             }),
           });
-          if (!response.ok) throw new Error(`OpenCode review failed: HTTP ${response.status}`);
+          if (!response.ok) {
+            const { error } = await response.json().catch(() => ({})) ?? {};
+            const code = error?.code ?? error?.type;
+            const detail = typeof code === 'string' && /^[\w.-]{1,64}$/.test(code) ? ` (${code})` : '';
+            throw new Error(`OpenCode review failed: HTTP ${response.status}${detail}`);
+          }
           const choice = (await response.json()).choices?.[0];
           if (choice?.finish_reason !== 'stop' || !choice.message?.content?.trim()) {
             throw new Error('OpenCode returned an incomplete or empty review');
@@ -65,7 +73,24 @@ jobs:
           writeFileSync('review.md', choice.message.content);
           JS
 
-      - name: Post review
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh pr comment "$PR_NUMBER" --body-file review.md
+      - name: Post review as OpenCode Agent
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const body = require('node:fs').readFileSync('review.md', 'utf8');
+            const oidc = await core.getIDToken('opencode-github-action');
+            const exchange = await fetch('https://api.opencode.ai/exchange_github_app_token', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${oidc}` },
+            });
+            if (exchange.status === 404) throw new Error('Check OpenCode Agent installation access to this repository');
+            if (!exchange.ok) throw new Error(`OpenCode Agent token exchange failed: HTTP ${exchange.status}`);
+            const { token } = await exchange.json();
+            if (!token) throw new Error('OpenCode Agent returned no installation token');
+            core.setSecret(token);
+            const app = getOctokit(token);
+            try {
+              await app.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body });
+            } finally {
+              await app.rest.apps.revokeInstallationAccessToken();
+            }
