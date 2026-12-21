@@ -6,6 +6,7 @@ using Mehrak.Domain.Character;
 using Mehrak.Domain.Command.Models;
 using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
+using Mehrak.Domain.Shared.Models;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.Shared.Utility;
 using Mehrak.Domain.User.Models;
@@ -43,6 +44,10 @@ internal sealed class ZzzAnnihilationApplicationService(
             uid => apiService.GetAsync(
                 new BaseHoYoApiContext(context.UserId, context.LtUid, context.LToken, uid, region), cancellationToken),
             cancellationToken);
+
+        if (result.StatusCode == StatusCode.Unauthorized)
+            return CommandResult.Failure(CommandFailureReason.AuthError, CommandErrorCode.AuthenticationRequired,
+                CommandErrorTarget.AnnihilationSimulacrum);
 
         if (!result.IsSuccess)
             return HandleApiFailure(result.Error, context.UserId, profile.GameUid, CardName,

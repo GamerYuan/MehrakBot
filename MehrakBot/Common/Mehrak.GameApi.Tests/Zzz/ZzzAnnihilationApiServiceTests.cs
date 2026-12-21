@@ -46,13 +46,24 @@ public class ZzzAnnihilationApiServiceTests
             Assert.That(request.Method, Is.EqualTo(HttpMethod.Get));
             Assert.That(request.RequestUri!.AbsoluteUri, Is.EqualTo(
                 "https://sg-act-public-api.hoyolab.com/event/game_record_zzz/api/zzz/holo_boss_detail?region=prod_gf_jp&uid=900000001&schedule_type=1"));
-            Assert.That(request.Headers.GetValues("Cookie").Single(), Is.EqualTo("ltuid=100; ltoken=test-token"));
+            Assert.That(request.Headers.GetValues("Cookie").Single(), Is.EqualTo("ltoken_v2=test-token; ltuid_v2=100;"));
             Assert.That(challenge.GetDuration(), Is.EqualTo(TimeSpan.FromSeconds(103)));
             Assert.That(challenge.Boss.Medal!.IsNoInjured, Is.True);
             Assert.That(challenge.AvatarList.Single().Id, Is.EqualTo(1091));
             Assert.That(challenge.Star, Is.EqualTo(4));
             Assert.That(challenge.Rank, Is.EqualTo(294));
         }
+    }
+
+    [TestCase(-100)]
+    [TestCase(10001)]
+    public async Task GetAsync_InvalidCookies_ReturnsUnauthorized(int retcode)
+    {
+        m_Handler.EnqueueJson($$"""{"retcode":{{retcode}},"message":"Not logged in","data":null}""");
+        var result = await CreateService().GetAsync(m_Context);
+
+        Assert.That(result.StatusCode, Is.EqualTo(StatusCode.Unauthorized));
+        Assert.That(result.ErrorMessage, Is.EqualTo("Invalid HoYoLAB UID or Cookies. Please authenticate again."));
     }
 
     [TestCase("true", GameApiAvailability.Empty)]

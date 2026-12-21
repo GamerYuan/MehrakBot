@@ -6,6 +6,7 @@ using Mehrak.Domain.Card;
 using Mehrak.Domain.Command.Models;
 using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
+using Mehrak.Domain.Shared.Models;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.GameRole;
@@ -39,6 +40,10 @@ internal sealed class ZzzZenkovApplicationService(
             uid => apiService.GetAsync(
                 new BaseHoYoApiContext(context.UserId, context.LtUid, context.LToken, uid, region), cancellationToken),
             cancellationToken);
+
+        if (result.StatusCode == StatusCode.Unauthorized)
+            return CommandResult.Failure(CommandFailureReason.AuthError, CommandErrorCode.AuthenticationRequired,
+                CommandErrorTarget.ZenkovAbstract);
 
         if (!result.IsSuccess)
             return HandleApiFailure(result.Error, context.UserId, profile.GameUid, CardName,

@@ -27,8 +27,12 @@ public sealed class ZzzAnnihilationApiService(
         {
             using var scope = new HoYoLabRequestScope(cancellationToken);
             var response = await HoYoLabApi.ExecuteAsync(
-                new HoYoLabRequest { RequestUri = requestUri, CookieFormat = "ltuid={0}; ltoken={1}" },
-                new HoYoLabEnvelopePolicy<ZzzAnnihilationData> { UnknownRetcode = ErrorMessage },
+                new HoYoLabRequest { RequestUri = requestUri, CookieFormat = "ltoken_v2={1}; ltuid_v2={0};" },
+                new HoYoLabEnvelopePolicy<ZzzAnnihilationData>
+                {
+                    AdditionalAuthRetcode = HoYoLabRetcodes.AccountAuth,
+                    UnknownRetcode = ErrorMessage
+                },
                 new HoYoLabCredentials(context.UserId, context.LtUid, context.LToken),
                 clientFactory, logger, scope.Token);
             if (!response.IsSuccess)
