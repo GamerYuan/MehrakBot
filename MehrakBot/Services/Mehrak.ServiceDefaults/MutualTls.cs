@@ -91,14 +91,17 @@ public sealed class MutualTlsIdentity : IDisposable
 
     private readonly SslStreamCertificateContext m_CertificateContext;
     private readonly X509Certificate2 m_CaCertificate;
+    private readonly X509Certificate2[] m_CaIntermediates;
     private int m_Disposed;
 
     private X509Certificate2 Certificate => m_CertificateContext.TargetCertificate;
 
-    private MutualTlsIdentity(SslStreamCertificateContext certificateContext, X509Certificate2 caCertificate)
+    private MutualTlsIdentity(
+        SslStreamCertificateContext certificateContext, X509Certificate2 caCertificate, X509Certificate2[] caIntermediates)
     {
         m_CertificateContext = certificateContext;
         m_CaCertificate = caCertificate;
+        m_CaIntermediates = caIntermediates;
     }
 
     public static MutualTlsIdentity Load(IConfiguration configuration, MutualTlsUsage requiredUsages)
@@ -133,9 +136,9 @@ public sealed class MutualTlsIdentity : IDisposable
             ValidateIdentity(certificate, requiredUsages);
             ValidateCaCertificate(root);
 
-            using var chain = new X509Chain { ChainPolicy = CreateChainPolicy(root) };
+            var caIntermediates = caBundle.Where(cert => !ReferenceEquals(cert, root)).ToArray();
+            using var chain = new X509Chain { ChainPolicy = CreateChainPolicy(root, caIntermediates) };
             chain.ChainPolicy.ExtraStore.AddRange(bundle.Where(cert => !ReferenceEquals(cert, certificate)).ToArray());
-            chain.ChainPolicy.ExtraStore.AddRange(caBundle.Where(cert => !ReferenceEquals(cert, root)).ToArray());
             ValidateWorkloadChain(chain, certificate);
 
             // Only the validated chain goes on the wire. The root is the sole trust anchor,
@@ -145,7 +148,7 @@ public sealed class MutualTlsIdentity : IDisposable
             var trust = SslCertificateTrust.CreateForX509Collection(new X509Certificate2Collection(root),
                 sendTrustInHandshake: false);
             var context = SslStreamCertificateContext.Create(certificate, intermediates, offline: true, trust: trust);
-            identity = new MutualTlsIdentity(context, root);
+            identity = new MutualTlsIdentity(context, root, caIntermediates);
             return identity;
         }
         finally
@@ -155,9 +158,9 @@ public sealed class MutualTlsIdentity : IDisposable
                 if (!ReferenceEquals(certificate, identity?.Certificate))
                     certificate.Dispose();
             }
-            foreach (var certificate in caBundle)
+            if (identity is null)
             {
-                if (!ReferenceEquals(certificate, identity?.m_CaCertificate))
+                foreach (var certificate in caBundle)
                     certificate.Dispose();
             }
         }
@@ -217,7 +220,7 @@ public sealed class MutualTlsIdentity : IDisposable
                     EnabledSslProtocols = SslProtocols.Tls13,
                     ApplicationProtocols = [SslApplicationProtocol.Http2],
                     CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
-                    CertificateChainPolicy = CreateChainPolicy(m_CaCertificate, ClientAuthOid),
+                    CertificateChainPolicy = CreateChainPolicy(m_CaCertificate, m_CaIntermediates, ClientAuthOid),
                     RemoteCertificateValidationCallback = (_, certificate, _, errors) =>
                         certificate is X509Certificate2 peer &&
                         ValidatePeer(peer, errors, ClientAuthOid) &&
@@ -256,7 +259,7 @@ public sealed class MutualTlsIdentity : IDisposable
                 ClientCertificateContext = m_CertificateContext,
                 // The platform still performs hostname matching against TargetHost;
                 // this policy replaces only the trust root and pins serverAuth.
-                CertificateChainPolicy = CreateChainPolicy(m_CaCertificate, ServerAuthOid),
+                CertificateChainPolicy = CreateChainPolicy(m_CaCertificate, m_CaIntermediates, ServerAuthOid),
                 // ApplicationPolicy does not reject an absent EKU extension, so require
                 // serverAuth explicitly after the platform reports a clean chain and a
                 // matching host name.
@@ -273,9 +276,12 @@ public sealed class MutualTlsIdentity : IDisposable
 
         Certificate.Dispose();
         m_CaCertificate.Dispose();
+        foreach (var intermediate in m_CaIntermediates)
+            intermediate.Dispose();
     }
 
-    private static X509ChainPolicy CreateChainPolicy(X509Certificate2 root, string? requiredEnhancedKeyUsage = null)
+    private static X509ChainPolicy CreateChainPolicy(
+        X509Certificate2 root, X509Certificate2[] caIntermediates, string? requiredEnhancedKeyUsage = null)
     {
         var policy = new X509ChainPolicy
         {
@@ -285,6 +291,9 @@ public sealed class MutualTlsIdentity : IDisposable
             VerificationFlags = X509VerificationFlags.NoFlag
         };
         policy.CustomTrustStore.Add(root);
+        // A resumed TLS session can restore only the peer leaf. Supply the missing
+        // issuers for chain building without making them trust anchors.
+        policy.ExtraStore.AddRange(caIntermediates);
         if (requiredEnhancedKeyUsage is not null)
             policy.ApplicationPolicy.Add(new Oid(requiredEnhancedKeyUsage));
         return policy;
