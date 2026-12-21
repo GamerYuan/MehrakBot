@@ -259,7 +259,7 @@ Common keys:
 | Key | Meaning |
 |-----|---------|
 | `Mtls:CertificatePath` | PKCS#12 (`.p12`) with one workload leaf and its private key, plus optional issuing certificates |
-| `Mtls:CaCertificatePath` | PEM with exactly one private root certificate and optional intermediates |
+| `Mtls:CaCertificatePath` | PEM with exactly one private root certificate and all issuing intermediates used by the mesh |
 | `Mtls:CertificatePassword` | Optional PKCS#12 password |
 
 Server-only keys (Application and ImageProcessor):
@@ -283,14 +283,30 @@ runs during host construction, before any listener binds. No role value is
 configured. Do not add `Kestrel:Endpoints` for these services, and do not
 configure a process-wide TLS policy.
 
-For an offline root and online issuing CA, use the offline root's **public**
-certificate in `ca.pem`. Include the issuing certificate(s) in each workload
-PKCS#12 or append them to `ca.pem`. A PEM containing only the intermediate
-does not configure trust. The TLS client and server each present their
-validated intermediate chain. Only the configured root is trusted; no CA
-certificate carried in a PKCS#12 becomes a trust anchor. When exporting from
-an existing PKI, package each leaf and its own private key with the public
-intermediate chain. For example, in a restricted staging directory:
+### Intermediate CAs and TLS session resumption
+
+Keep TLS 1.3 session resumption enabled. If the root signs the workload leaves
+directly, `ca.pem` needs only the root certificate. Otherwise, bundle the
+**existing public root certificate and every public issuing intermediate**
+used by the mesh in the shared `ca.pem`. For example, in a staging directory:
+
+```bash
+cat root.pem intermediate.pem > ca.pem
+```
+
+Publish the updated `ca.pem` to the existing secret mount before recreating
+Application, ImageProcessor, Bot, and Dashboard. All four load the bundle at
+startup. Adding intermediates does not require a new root, reissued workload
+certificates, or a change to the operating system trust store.
+
+A resumed session can restore just the peer leaf. Both clients and servers
+use intermediates from `ca.pem` to rebuild that chain offline (`ExtraStore`).
+Only the root is trusted (`CustomTrustStore`). Intermediates supplied only
+in a workload PKCS#12 help that workload present its own chain on a full
+handshake, but cannot supply missing issuers to its peer on resumption.
+
+When exporting a workload PKCS#12, you can also include its public intermediate
+chain. For example, in a restricted staging directory:
 
 ```bash
 openssl pkcs12 -export -inkey application-key.pem -in application.pem \
@@ -298,8 +314,7 @@ openssl pkcs12 -export -inkey application-key.pem -in application.pem \
   -passout env:MTLS_CERTIFICATE_PASSWORD
 ```
 
-Install the offline root's public certificate as `ca.pem`, not just the
-issuing intermediate. Do not copy any CA private key.
+Never include a CA private key in either file.
 
 ## Revocation and compromise
 
@@ -406,8 +421,10 @@ URI SANs, and multiple URI SANs. It also checks plaintext, TLS 1.2, missing
 certificate, untrusted CA, and wrong-hostname rejection, and proves that
 same-CA peers without an EKU extension are rejected in both directions: a
 server-only or no-EKU client leaf cannot call a listener, and a no-EKU server
-leaf cannot satisfy a client. It observes the negotiated group with
-`openssl s_client` and with a ServerHello wire observer, and proves that
+leaf cannot satisfy a client. It verifies a second HTTP/2 connection with distinct client and server
+issuers, checking the TLS 1.3 ServerHello for session ticket selection. It also
+observes the negotiated group with `openssl s_client` and the ServerHello wire
+observer, and proves that
 configured extra Kestrel endpoints and `ASPNETCORE_PREFERHOSTINGURLS` cannot
 displace the mTLS listeners. `Mehrak.AppHost.Tests` also builds the AppHost model
 and asserts that Application and ImageProcessor project only their unproxied

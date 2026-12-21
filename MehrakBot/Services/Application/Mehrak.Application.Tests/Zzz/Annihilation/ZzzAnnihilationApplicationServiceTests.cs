@@ -24,6 +24,30 @@ namespace Mehrak.Application.Tests.Zzz.Annihilation;
 [TestFixture]
 public class ZzzAnnihilationApplicationServiceTests
 {
+    [Test]
+    public async Task ExecuteAsync_PrimaryApiRejectsCookies_RequiresAuthentication()
+    {
+        var api = new Mock<IApiService<GameApiResponse<ZzzAnnihilationData>, BaseHoYoApiContext>>();
+        api.Setup(x => x.GetAsync(It.IsAny<BaseHoYoApiContext>()))
+            .ReturnsAsync(Result<GameApiResponse<ZzzAnnihilationData>>.Failure(StatusCode.Unauthorized));
+        var profile = new Mock<IApiService<GameProfileDto, GameRoleApiContext>>();
+        profile.Setup(x => x.GetAsync(It.IsAny<GameRoleApiContext>()))
+            .ReturnsAsync(Result<GameProfileDto>.Success(new GameProfileDto { GameUid = "123" }));
+        using var db = new TestDbContextFactory();
+        await using var users = db.CreateDbContext<UserDbContext>();
+        var service = new ZzzAnnihilationApplicationService(
+            Mock.Of<ICardService<ZzzAnnihilationData>>(), Mock.Of<IImageUpdaterService>(), api.Object,
+            Mock.Of<ICharacterApiService<ZzzBasicAvatarData, ZzzFullAvatarData, CharacterApiContext>>(),
+            profile.Object, users, Mock.Of<IAttachmentStorageService>(), NullLogger<ZzzAnnihilationApplicationService>.Instance);
+        var context = Mock.Of<IApplicationContext>(c => c.GetParameter("server") == "Asia" && c.LToken == "test-token");
+
+        var result = await service.ExecuteAsync(context);
+
+        Assert.That(result.FailureReason, Is.EqualTo(CommandFailureReason.AuthError));
+        Assert.That(result.Error, Is.EqualTo(new CommandError(CommandErrorCode.AuthenticationRequired,
+            CommandErrorTarget.AnnihilationSimulacrum)));
+    }
+
     [TestCase(true, 3, 2)]
     [TestCase(false, 0, 1)]
     public async Task ExecuteAsync_UsesServerCycleAndCachesOnlyEffectiveAgentStats(bool missingStats,

@@ -120,6 +120,26 @@ public sealed class MutualTlsPolicyTests
     }
 
     [Test]
+    public void ClientCanRebuildServerChainFromCaPemButCannotTrustAForeignIssuer()
+    {
+        var pki = MutualTlsTestEnvironment.Pki;
+        var issuer = pki.CreateIntermediate(pki.RootCa, "peer-issuer");
+        var foreignIssuer = pki.CreateIntermediate(pki.CreateCa("other-root"), "other-issuer");
+        var caPem = pki.CombineCaCertificates("peer-ca", pki.RootCa, issuer, foreignIssuer);
+        using var bot = MutualTlsIdentity.Load(Configuration(
+            ("Mtls:CertificatePath", MutualTlsTestEnvironment.GetLeaf("bot").Pkcs12Path),
+            ("Mtls:CaCertificatePath", caPem)), MutualTlsUsage.Client);
+        using var handler = bot.CreateClientHandler(new Uri("https://application:12000"));
+        using var chain = new X509Chain { ChainPolicy = handler.SslOptions.CertificateChainPolicy! };
+        using var server = X509CertificateLoader.LoadCertificateFromFile(pki.GetLeaf(issuer, "application").CertificatePath);
+        using var foreign = X509CertificateLoader.LoadCertificateFromFile(pki.GetLeaf(foreignIssuer, "application").CertificatePath);
+
+        Assert.That(chain.Build(server), Is.True);
+        Assert.That(chain.Build(foreign), Is.False);
+        Assert.That(chain.ChainPolicy.CustomTrustStore, Has.Count.EqualTo(1));
+    }
+
+    [Test]
     public void IdentityRejectsServerOnlyCertificateForClientStartup()
     {
         var serverOnly = MutualTlsTestEnvironment.Pki.CreateLeaf(
