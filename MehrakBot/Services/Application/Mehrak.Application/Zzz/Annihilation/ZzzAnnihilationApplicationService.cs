@@ -2,7 +2,6 @@
 using Mehrak.Application.Shared.Services;
 using Mehrak.Application.Shared.Services.Types;
 using Mehrak.Domain.Card;
-using Mehrak.Domain.Character;
 using Mehrak.Domain.Command.Models;
 using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
@@ -17,13 +16,10 @@ using Mehrak.Infrastructure.User;
 
 namespace Mehrak.Application.Zzz.Annihilation;
 
-internal readonly record struct AnnihilationAgentStats(int Level, int Rank);
-
 internal sealed class ZzzAnnihilationApplicationService(
     ICardService<ZzzAnnihilationData> cardService,
     IImageUpdaterService imageUpdater,
     IApiService<GameApiResponse<ZzzAnnihilationData>, BaseHoYoApiContext> apiService,
-    ICharacterApiService<ZzzBasicAvatarData, ZzzFullAvatarData, CharacterApiContext> characterApi,
     IApiService<GameProfileDto, GameRoleApiContext> gameRoleApi,
     UserDbContext userContext,
     IAttachmentStorageService attachmentStorage,
@@ -61,24 +57,7 @@ internal sealed class ZzzAnnihilationApplicationService(
             return CommandResult.Success(EndgameOutcome.Empty(Game.ZenlessZoneZero, profile.GameUid, mode));
 
         var data = outcome.Payload;
-        var missingIds = data.List.SelectMany(c => c.AvatarList)
-            .Where(avatar => avatar.Level == 0).Select(avatar => avatar.Id).ToHashSet();
-        var agentStats = new SortedDictionary<int, AnnihilationAgentStats>();
-        if (missingIds.Count > 0)
-        {
-            var roster = await characterApi.GetAllCharactersAsync(
-                new CharacterApiContext(context.UserId, context.LtUid, context.LToken, profile.GameUid, region),
-                cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (roster.IsSuccess)
-            {
-                foreach (var agent in roster.Data)
-                    if (agent is { Level: > 0 } && missingIds.Contains(agent.Id))
-                        agentStats[agent.Id] = new AnnihilationAgentStats(agent.Level, agent.Rank);
-            }
-        }
-
-        var fileName = GetCardFileName("zzz", "annihilation", "v6", data, profile, agentStats);
+        var fileName = GetCardFileName("zzz", "annihilation", "v7", data, profile);
         if (!await AttachmentExistsAsync(fileName, cancellationToken))
         {
             var updates = await Task.WhenAll(data.GetImages().Select(asset =>
@@ -88,7 +67,6 @@ internal sealed class ZzzAnnihilationApplicationService(
                     CommandErrorTarget.Image);
 
             var cardContext = new BaseCardGenerationContext<ZzzAnnihilationData>(context.UserId, data, profile);
-            cardContext.SetParameter("agentStats", agentStats);
             await using var card = await cardService.GetCardAsync(cardContext, cancellationToken);
             if (!await StoreAttachmentAsync(context.UserId, fileName, card, cancellationToken))
                 return CommandResult.Failure(CommandFailureReason.BotError, CommandErrorCode.AttachmentStoreFailed,
