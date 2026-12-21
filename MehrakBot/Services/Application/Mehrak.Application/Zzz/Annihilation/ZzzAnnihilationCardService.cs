@@ -55,15 +55,13 @@ internal sealed class ZzzAnnihilationCardService(
         foreach (var name in context.Data.List.Select(c => c.Boss.ToImageName()).Distinct())
             images[name].Mutate(ctx => ctx.ApplyGradientFade(0.78f));
 
-        var agentStats = context.GetParameter<IReadOnlyDictionary<int, AnnihilationAgentStats>>("agentStats");
-
         background.Mutate(ctx => ctx.Paint(canvas =>
         {
             DrawHeader(canvas, background.Width, context, images[AnnihilationImages.Star.Name]);
             for (var i = 0; i < context.Data.List.Count; i++)
             {
                 var top = HeaderHeight + i * (PanelHeight + PanelGap);
-                DrawChallenge(canvas, background.Width, top, context.Data.List[i], images, agentStats);
+                DrawChallenge(canvas, background.Width, top, context.Data.List[i], images);
             }
 
             canvas.DrawAttribution(new RichTextOptions(Fonts.Tiny)
@@ -103,7 +101,7 @@ internal sealed class ZzzAnnihilationCardService(
     }
 
     private void DrawChallenge(DrawingCanvas canvas, int width, int top, AnnihilationChallenge challenge,
-        IReadOnlyDictionary<string, Image> images, IReadOnlyDictionary<int, AnnihilationAgentStats>? agentStats)
+        IReadOnlyDictionary<string, Image> images)
     {
         var boss = challenge.Boss;
         var center = top + PanelHeight / 2;
@@ -125,23 +123,10 @@ internal sealed class ZzzAnnihilationCardService(
         }
 
         var slots = 3 + (width - Width) / 160;
+        // All agents in this mode are trials. The player's own level and Mindscape do not apply.
         RosterImageBuilder.Draw(challenge.AvatarList, new RosterLayout(MaxSlots: slots),
             new Point(RosterLeft - 10, center - 90), (point, avatar) =>
-            {
-                var image = images[avatar.ToImageName()];
-                var level = avatar.Level;
-                var rank = avatar.Rank;
-                if (level == 0 && agentStats != null && agentStats.TryGetValue(avatar.Id, out var stats))
-                {
-                    level = stats.Level;
-                    if (rank == 0) rank = stats.Rank;
-                }
-
-                if (level > 0)
-                    AvatarImageUtility.DrawStyledAvatarImage(canvas, point, image, avatar.Rarity[0], level, rank);
-                else
-                    DrawPortrait(canvas, image, new Rectangle(point, new Size(150, 180)));
-            });
+                DrawPortrait(canvas, images[avatar.ToImageName()], new Rectangle(point, new Size(150, 180)), avatar.Rarity));
 
         var resultCenter = width - Margin - 110;
         if (boss.Medal is { } medal && !string.IsNullOrWhiteSpace(medal.Icon))
@@ -168,12 +153,18 @@ internal sealed class ZzzAnnihilationCardService(
             alignment: HorizontalAlignment.Center);
     }
 
-    private static void DrawPortrait(DrawingCanvas canvas, Image image, Rectangle bounds)
+    internal static void DrawPortrait(DrawingCanvas canvas, Image image, Rectangle bounds, string? rarity)
     {
         var path = new RoundedRectanglePolygon(bounds, 15);
         _ = canvas.Save(ClipOptions);
         canvas.Clip(path);
-        canvas.Fill(Brushes.Solid(PortraitBackground), bounds);
+        var background = rarity switch
+        {
+            "S" => ZzzAvatarColors.Gold,
+            "A" => ZzzAvatarColors.Purple,
+            _ => PortraitBackground
+        };
+        canvas.Fill(Brushes.Solid(background), bounds);
         canvas.DrawImage(image, image.Bounds, bounds, KnownResamplers.Bicubic);
         canvas.Restore();
     }
