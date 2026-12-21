@@ -12,6 +12,12 @@ using SixLabors.ImageSharp.Processing;
 
 namespace Mehrak.Application.Zzz;
 
+internal static class ZzzAvatarColors
+{
+    public static readonly Color Gold = Color.FromPixel(new Rgb24(188, 143, 96));
+    public static readonly Color Purple = Color.FromPixel(new Rgb24(118, 81, 179));
+}
+
 internal static class AvatarImageUtility
 {
     private static readonly AvatarImageStyle Style;
@@ -25,8 +31,8 @@ internal static class AvatarImageUtility
 
         Style = new AvatarImageStyle(
             NormalFont: fontFamily.CreateFont(24, FontStyle.Bold),
-            GoldBackgroundColor: Color.FromPixel(new Rgb24(188, 143, 96)),
-            PurpleBackgroundColor: Color.FromPixel(new Rgb24(118, 81, 179)),
+            GoldBackgroundColor: ZzzAvatarColors.Gold,
+            PurpleBackgroundColor: ZzzAvatarColors.Purple,
             NormalConstColor: Color.FromPixel(new Rgba32(69, 69, 69, 200)),
             GoldConstTextColor: Color.ParseHex("8A6500"),
             OverlayHeight: 35,
@@ -38,13 +44,8 @@ internal static class AvatarImageUtility
 
     public static void DrawStyledAvatarImage(this ZzzAvatar avatar, DrawingCanvas canvas, Point location, string text = "")
     {
-        DrawStyledAvatarImage(canvas, location, avatar.AvatarImage, avatar.Rarity, avatar.Level, avatar.Rank, text);
-    }
-
-    internal static void DrawStyledAvatarImage(DrawingCanvas canvas, Point location, Image image,
-        char rarity, int level, int rank, string text = "")
-    {
-        AvatarImageRenderer.DrawStyledAvatar(canvas, image, location, MapRarity(rarity), level, Style, rank, text);
+        AvatarImageRenderer.DrawStyledAvatar(canvas, avatar.AvatarImage, location, MapRarity(avatar.Rarity),
+            avatar.Level, Style, avatar.Rank, text);
     }
 
     public static void DrawStyledBuddyImage(DrawingCanvas canvas, Point position, Image buddyImage)
