@@ -54,6 +54,8 @@ public class GenshinCharListCardService : CardServiceBase<IEnumerable<GenshinBas
     private readonly Dictionary<string, Image> m_ElementIcons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Image> m_SmallElementIcons = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly RosterImageReader m_RosterImages;
+
     public GenshinCharListCardService(IImageRepository imageRepository, ILogger<GenshinCharListCardService> logger, IApplicationMetrics metrics)
         : base(
             "Genshin CharList",
@@ -61,7 +63,9 @@ public class GenshinCharListCardService : CardServiceBase<IEnumerable<GenshinBas
             logger,
             metrics,
             LoadFonts("Assets/Fonts/genshin.ttf", titleSize: 40, normalSize: 28, smallSize: 20))
-    { }
+    {
+        m_RosterImages = new RosterImageReader(imageRepository);
+    }
 
     public override async Task LoadStaticResourcesAsync(CancellationToken cancellationToken = default)
     {
@@ -126,7 +130,7 @@ public class GenshinCharListCardService : CardServiceBase<IEnumerable<GenshinBas
             .ThenBy(x => x.Name)
             .ToList();
 
-        var avatarTasks = LoadRosterAvatars(
+        var avatarTasks = m_RosterImages.LoadAvatars(
             sortedCharData.Select(x => x.ToImageName()), disposables, cancellationToken);
 
         // Join both groups, including on failure, before the shared disposable bag is released.
@@ -207,7 +211,7 @@ public class GenshinCharListCardService : CardServiceBase<IEnumerable<GenshinBas
         Image image;
         if (weapon.Ascended.Value && await ImageRepository.FileExistsAsync(weapon.ToAscendedImageName(), cancellationToken))
         {
-            image = await LoadImageFromRepositoryAsync(weapon.ToAscendedImageName(), disposables, cancellationToken);
+            image = await m_RosterImages.LoadImageAsync(weapon.ToAscendedImageName(), disposables, cancellationToken);
         }
         else
         {
@@ -215,7 +219,7 @@ public class GenshinCharListCardService : CardServiceBase<IEnumerable<GenshinBas
             {
                 Logger.LogInformation("Ascended icon not found for Weapon {Weapon}, falling back to default icon", weapon.Name);
             }
-            image = await LoadImageFromRepositoryAsync(weapon.ToBaseImageName(), disposables, cancellationToken);
+            image = await m_RosterImages.LoadImageAsync(weapon.ToBaseImageName(), disposables, cancellationToken);
         }
 
         image.Mutate(ctx => ctx.Resize(150, 0, KnownResamplers.Bicubic));

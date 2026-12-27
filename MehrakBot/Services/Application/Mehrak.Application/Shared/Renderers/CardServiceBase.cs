@@ -166,23 +166,6 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
         return new Image<Rgba32>(1920, 1080);
     }
 
-    // Roster tiles only draw their avatars. Share each load within this render, keeping one slot
-    // per character and using the full asset key so different outfits remain independent.
-    private protected Task<Image>[] LoadRosterAvatars(
-        IEnumerable<string> imageNames, DisposableBag disposables, CancellationToken cancellationToken)
-    {
-        var loads = new Dictionary<string, Task<Image>>(StringComparer.Ordinal);
-        return imageNames.Select(name =>
-        {
-            if (!loads.TryGetValue(name, out var image))
-            {
-                image = LoadImageFromRepositoryAsync(name, disposables, cancellationToken);
-                loads.Add(name, image);
-            }
-            return image;
-        }).ToArray();
-    }
-
     protected async Task<Image> LoadImageFromRepositoryAsync(string imageName, DisposableBag disposable, CancellationToken cancellationToken = default)
     {
         await using var stream = await ImageRepository.DownloadFileToStreamAsync(imageName, cancellationToken);

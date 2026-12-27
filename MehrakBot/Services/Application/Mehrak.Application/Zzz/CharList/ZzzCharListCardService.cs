@@ -34,6 +34,8 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
     private readonly Dictionary<int, Image> m_ProfessionIcons = [];
     private readonly Dictionary<int, Image> m_StarImages = [];
 
+    private readonly RosterImageReader m_RosterImages;
+
     public ZzzCharListCardService(ZzzMetadataProvider metadata,
         IImageRepository imageRepository,
         ILogger<ZzzCharListCardService> logger,
@@ -45,6 +47,7 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
             metrics,
             LoadFonts("Assets/Fonts/zzz.ttf", 40f, 28f, null, null))
     {
+        m_RosterImages = new RosterImageReader(imageRepository);
         m_Metadata = metadata;
     }
 
@@ -139,7 +142,7 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
             .ThenBy(x => x.Name)
             .ToList();
 
-        var avatarTasks = LoadRosterAvatars(
+        var avatarTasks = m_RosterImages.LoadAvatars(
             sortedCharData.Select(x => x.ToImageName()), disposables, cancellationToken);
         var charModuleTasks = sortedCharData.Select(async (x, index) =>
         {
@@ -163,7 +166,7 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
 
         var buddyModuleTasks = sortedBuddyData.Select(async x =>
         {
-            await using var stream = await ImageRepository.DownloadFileToStreamAsync(x!.ToImageName(), cancellationToken);
+            await using var stream = await m_RosterImages.OpenAsync(x!.ToImageName(), cancellationToken);
             var image = await Image.LoadAsync(stream, cancellationToken);
             image.Mutate(ctx => ctx.Crop(new Rectangle(45, 20, image.Width - 45, image.Height - 20)));
             disposables.Add(image);

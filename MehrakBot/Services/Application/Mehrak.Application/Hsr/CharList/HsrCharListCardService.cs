@@ -51,6 +51,8 @@ internal class HsrCharListCardService : CardServiceBase<IEnumerable<HsrCharacter
 
     private Image m_WeaponPlaceholder = null!;
 
+    private readonly RosterImageReader m_RosterImages;
+
     public HsrCharListCardService(IImageRepository imageRepository,
         ILogger<HsrCharListCardService> logger,
         IApplicationMetrics metrics)
@@ -61,6 +63,7 @@ internal class HsrCharListCardService : CardServiceBase<IEnumerable<HsrCharacter
             metrics,
             LoadFonts("Assets/Fonts/hsr.ttf", titleSize: 40, normalSize: 28, smallSize: 20))
     {
+        m_RosterImages = new RosterImageReader(imageRepository);
     }
 
     public override async Task LoadStaticResourcesAsync(CancellationToken cancellationToken = default)
@@ -137,7 +140,7 @@ internal class HsrCharListCardService : CardServiceBase<IEnumerable<HsrCharacter
             .DistinctBy(x => x.Id)
             .ToDictionary(x => x.Id, x => LoadWeaponImageAsync(x, disposables, cancellationToken));
         Task weapons = Task.WhenAll(weaponTasks.Values);
-        var avatars = Task.WhenAll(LoadRosterAvatars(
+        var avatars = Task.WhenAll(m_RosterImages.LoadAvatars(
             sortedCharData.Select(x => x.ToAvatarImageName()), disposables, cancellationToken));
 
         // Drain both groups before disposal, then propagate failures in the original weapon-first order.
@@ -222,7 +225,7 @@ internal class HsrCharListCardService : CardServiceBase<IEnumerable<HsrCharacter
 
     private async Task<Image> LoadWeaponImageAsync(Equip weapon, DisposableBag disposables, CancellationToken cancellationToken)
     {
-        var image = await LoadImageFromRepositoryAsync(weapon.ToIconImageName(), disposables, cancellationToken);
+        var image = await m_RosterImages.LoadImageAsync(weapon.ToIconImageName(), disposables, cancellationToken);
         image.Mutate(ctx => ctx.Resize(150, 0, KnownResamplers.Bicubic));
         return image;
     }
