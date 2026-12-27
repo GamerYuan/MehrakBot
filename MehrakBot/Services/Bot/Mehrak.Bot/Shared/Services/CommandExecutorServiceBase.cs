@@ -7,6 +7,7 @@ using Mehrak.Domain.Protobuf;
 using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.User.Models;
 using Mehrak.Infrastructure.User;
+using Mehrak.Infrastructure.User.Extensions;
 using Mehrak.Infrastructure.User.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -72,11 +73,7 @@ internal abstract class CommandExecutorServiceBase : ICommandExecutorService
         var profile = user.Profiles?.FirstOrDefault(x => x.ProfileId == profileId);
         if (profile == null) return null;
 
-        return await m_UserContext.Regions
-            .AsNoTracking()
-            .Where(x => x.ProfileId == profile.Id && x.Game == game)
-            .Select(x => x.Region)
-            .FirstOrDefaultAsync();
+        return await m_UserContext.GetLastUsedRegionAsync(profile.Id, game);
     }
 
     protected async Task UpdateLastUsedServerAsync(UserDto user, int profileId, Game game, string server)

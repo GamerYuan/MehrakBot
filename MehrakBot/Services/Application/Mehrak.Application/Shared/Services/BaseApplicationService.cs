@@ -14,6 +14,7 @@ using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.GameRole;
 using Mehrak.GameApi.Shared;
 using Mehrak.Infrastructure.User;
+using Mehrak.Infrastructure.User.Extensions;
 using Mehrak.Infrastructure.User.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -75,12 +76,7 @@ public abstract class BaseApplicationService : IApplicationService
     {
         var serverRegion = GameEnumExtensions.RegionToServerString(game, region);
 
-        var entry = await m_UserContext.UserProfiles
-            .Where(p => p.UserId == (long)userId && p.LtUid == (long)ltuid)
-            .SelectMany(p => p.GameUids)
-            .Where(g => g.Game == game && g.Region == serverRegion)
-            .Select(g => g.GameUid)
-            .FirstOrDefaultAsync(cancellationToken);
+        var entry = await m_UserContext.GetGameUidAsync((long)userId, (long)ltuid, game, serverRegion, cancellationToken);
 
         return string.IsNullOrEmpty(entry) ? null : entry;
     }
