@@ -1,6 +1,6 @@
 ﻿#region
 
-using System.Collections.Concurrent;
+using System.Collections;
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -167,30 +167,16 @@ public class AuthenticationMiddlewareServiceTests
         var modalSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var deferred = false;
 
-        IInteractionContext CreateContext(bool isModalSubmission)
+        var commandContext = CreateContext(() =>
         {
-            var interaction = new ModalInteraction(new JsonInteraction
-            {
-                Token = "sample_token",
-                Data = new JsonInteractionData { Components = [] },
-                User = new JsonUser { Id = TestUserId },
-                Channel = new JsonChannel { Id = 987654321UL, Type = ChannelType.TextGuildChannel },
-                Entitlements = []
-            }, null!, (_, _, _, _, _) =>
-            {
-                if (isModalSubmission)
-                    deferred = true;
-                else
-                    modalSent.SetResult();
-                return Task.FromResult<InteractionCallbackResponse?>(null);
-            }, new RestClient());
-            var context = new Mock<IInteractionContext>();
-            context.SetupGet(x => x.Interaction).Returns(interaction);
-            return context.Object;
-        }
-
-        var commandContext = CreateContext(false);
-        var modalContext = CreateContext(true);
+            modalSent.SetResult();
+            return Task.FromResult<InteractionCallbackResponse?>(null);
+        });
+        var modalContext = CreateContext(() =>
+        {
+            deferred = true;
+            return Task.FromResult<InteractionCallbackResponse?>(null);
+        });
         m_MockEncryptionService.Setup(x => x.Decrypt(TestEncryptedToken, TestPassphrase))
             .Callback(() =>
             {
@@ -204,9 +190,7 @@ public class AuthenticationMiddlewareServiceTests
 
         var authTask = m_Service.GetAuthenticationAsync(new AuthenticationRequest(commandContext, TestProfileId));
         await modalSent.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        var requests = (ConcurrentDictionary<string, byte>)typeof(AuthenticationMiddlewareService)
-            .GetField("m_CurrentRequests", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(m_Service)!;
-        var guid = requests.Keys.Single();
+        var guid = GetAuthenticationGuids(m_Service).Single();
         Assert.That(m_Service.NotifyAuthenticate(new AuthenticationResponse(TestUserId, guid, TestPassphrase, modalContext)), Is.True);
 
         var result = await authTask.WaitAsync(TimeSpan.FromSeconds(5));
@@ -913,6 +897,59 @@ public class AuthenticationMiddlewareServiceTests
     #region NotifyAuthenticate Tests
 
     [Test]
+    public async Task NotifyAuthenticate_BeforeModalSendCompletes_AcceptsOnlyFirstSubmission()
+    {
+        InitializeService(db => db.Users.Add(BuildUserModel(TestUserId, TestLtUid, TestEncryptedToken)));
+        m_MockEncryptionService.Setup(x => x.Decrypt(TestEncryptedToken, TestPassphrase)).Returns(TestLToken);
+        var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new TaskCompletionSource<InteractionCallbackResponse?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var command = CreateContext(() =>
+        {
+            sending.SetResult();
+            return sent.Task;
+        });
+        var modal = CreateContext(() => Task.FromResult<InteractionCallbackResponse?>(null));
+
+        var authTask = m_Service.GetAuthenticationAsync(new AuthenticationRequest(command, TestProfileId));
+        await sending.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var guid = GetAuthenticationGuids(m_Service).Single();
+        var first = new AuthenticationResponse(TestUserId, guid, TestPassphrase, modal);
+        var duplicate = new AuthenticationResponse(TestUserId, guid, "duplicate", modal);
+        var accepted = m_Service.NotifyAuthenticate(first);
+        var acceptedDuplicate = m_Service.NotifyAuthenticate(duplicate);
+        sent.SetResult(null);
+
+        var result = await authTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Multiple(() =>
+        {
+            Assert.That(accepted, Is.True);
+            Assert.That(acceptedDuplicate, Is.False);
+            Assert.That(result.LToken, Is.EqualTo(TestLToken));
+            Assert.That(m_Service.NotifyAuthenticate(first), Is.False);
+            Assert.That(GetAuthenticationGuids(m_Service), Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task NotifyAuthenticate_AfterModalSendFails_RejectsLateSubmission()
+    {
+        InitializeService(db => db.Users.Add(BuildUserModel(TestUserId, TestLtUid, TestEncryptedToken)));
+        string? guid = null;
+        var command = CreateContext(() =>
+        {
+            guid = GetAuthenticationGuids(m_Service).Single();
+            return Task.FromException<InteractionCallbackResponse?>(new InvalidOperationException("Modal send failed"));
+        });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            m_Service.GetAuthenticationAsync(new AuthenticationRequest(command, TestProfileId)));
+
+        Assert.That(guid, Is.Not.Null);
+        Assert.That(m_Service.NotifyAuthenticate(new AuthenticationResponse(TestUserId, guid!, TestPassphrase, command)), Is.False);
+        Assert.That(GetAuthenticationGuids(m_Service), Is.Empty);
+    }
+
+    [Test]
     public void NotifyAuthenticate_WithInvalidGuid_ReturnsFalse()
     {
         // Arrange
@@ -1094,11 +1131,7 @@ public class AuthenticationMiddlewareServiceTests
         Assert.That(m_Service.NotifyAuthenticate(lateResponse), Is.False,
             "NotifyAuthenticate should return false for a GUID whose timeout has expired");
 
-        // Assert - m_CurrentRequests should be empty
-        var field = typeof(AuthenticationMiddlewareService)
-            .GetField("m_CurrentRequests", BindingFlags.Instance | BindingFlags.NonPublic);
-        var dictionary = (ConcurrentDictionary<string, byte>)field!.GetValue(m_Service)!;
-        Assert.That(dictionary, Is.Empty, "m_CurrentRequests should be empty after timeout cleanup");
+        Assert.That(GetAuthenticationGuids(m_Service), Is.Empty, "m_CurrentRequests should be empty after timeout cleanup");
     }
 
     #endregion
@@ -1409,21 +1442,40 @@ public class AuthenticationMiddlewareServiceTests
         return user;
     }
 
-    private static async Task<string> WaitForAuthenticationGuidAsync(AuthenticationMiddlewareService service,
-        TimeSpan timeout = default)
+    private static IInteractionContext CreateContext(Func<Task<InteractionCallbackResponse?>> sendResponse)
+    {
+        var interaction = new ModalInteraction(new JsonInteraction
+        {
+            Token = "sample_token",
+            Data = new JsonInteractionData { Components = [] },
+            User = new JsonUser { Id = TestUserId },
+            Channel = new JsonChannel { Id = 987654321UL, Type = ChannelType.TextGuildChannel },
+            Entitlements = []
+        }, null!, (_, _, _, _, _) => sendResponse(), new RestClient());
+        var context = new Mock<IInteractionContext>();
+        context.SetupGet(x => x.Interaction).Returns(interaction);
+        return context.Object;
+    }
+
+    private static IEnumerable<string> GetAuthenticationGuids(AuthenticationMiddlewareService service)
     {
         var field = typeof(AuthenticationMiddlewareService)
             .GetField("m_CurrentRequests", BindingFlags.Instance | BindingFlags.NonPublic);
-        if (field is null)
+        if (field?.GetValue(service) is not IDictionary requests)
             throw new InvalidOperationException("Unable to access m_CurrentRequests");
 
-        var dictionary = (ConcurrentDictionary<string, byte>)field.GetValue(service)!;
+        return requests.Keys.Cast<string>();
+    }
+
+    private static async Task<string> WaitForAuthenticationGuidAsync(AuthenticationMiddlewareService service,
+        TimeSpan timeout = default)
+    {
         var sw = Stopwatch.StartNew();
         var cutoff = timeout == default ? TimeSpan.FromSeconds(5) : timeout;
 
         while (sw.Elapsed < cutoff)
         {
-            if (dictionary.Keys.FirstOrDefault() is { } guid)
+            if (GetAuthenticationGuids(service).FirstOrDefault() is { } guid)
                 return guid;
 
             await Task.Delay(25);

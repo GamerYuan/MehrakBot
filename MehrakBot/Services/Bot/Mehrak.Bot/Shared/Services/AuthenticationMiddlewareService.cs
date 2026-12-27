@@ -36,8 +36,7 @@ public class AuthenticationMiddlewareService : IAuthenticationMiddlewareService
     private readonly IServiceScopeFactory m_ServiceScopeFactory;
     private readonly ILogger<AuthenticationMiddlewareService> m_Logger;
     private readonly IPassphraseAttemptRateLimiter m_PassphraseLimiter;
-    private readonly ConcurrentDictionary<string, AuthenticationResponse> m_NotifiedRequests = [];
-    private readonly ConcurrentDictionary<string, byte> m_CurrentRequests = [];
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<AuthenticationResponse?>> m_CurrentRequests = [];
 
     private float TimeoutMinutes { get; set; } = 1;
 
@@ -125,17 +124,7 @@ public class AuthenticationMiddlewareService : IAuthenticationMiddlewareService
         }
 
         var guid = Guid.NewGuid().ToString();
-        m_CurrentRequests.TryAdd(guid, 1);
-        await request.Context.Interaction.SendResponseAsync(InteractionCallback.Modal(AuthModalModule.AuthModal(guid)));
-        m_Logger.LogDebug("Auth modal sent. Guid={Guid}, UserId={UserId}, LtUid={LtUid}", guid,
-            request.Context.Interaction.User.Id, profile.LtUid);
-
-        using var cts = new CancellationTokenSource();
-        cts.CancelAfter(TimeSpan.FromMinutes(TimeoutMinutes));
-        m_Logger.LogDebug("Waiting for authentication response. Guid={Guid}, TimeoutMinutes={TimeoutMinutes}", guid,
-            TimeoutMinutes);
-        var authResponse = await WaitForAuthenticationAsync(guid, cts.Token).ConfigureAwait(false);
-
+        var authResponse = await PromptForAuthenticationAsync(request, guid).ConfigureAwait(false);
         if (authResponse is null)
         {
             m_Logger.LogInformation("Authentication timed out. Guid={Guid}, UserId={UserId}", guid,
@@ -339,7 +328,7 @@ public class AuthenticationMiddlewareService : IAuthenticationMiddlewareService
 
     public bool NotifyAuthenticate(AuthenticationResponse request)
     {
-        if (!m_CurrentRequests.TryGetValue(request.Guid, out _))
+        if (!m_CurrentRequests.TryGetValue(request.Guid, out var pending))
         {
             m_Logger.LogWarning("No authentication requests found. Guid={Guid}", request.Guid);
             return false;
@@ -347,7 +336,7 @@ public class AuthenticationMiddlewareService : IAuthenticationMiddlewareService
 
         m_Logger.LogDebug("NotifyAuthenticateAsync received. Guid={Guid}, UserId={UserId}", request.Guid,
             request.UserId);
-        return m_NotifiedRequests.TryAdd(request.Guid, request);
+        return pending.TrySetResult(request);
     }
 
     public async Task RevokeAuthenticate(ulong userId, ulong ltUid)
@@ -357,32 +346,33 @@ public class AuthenticationMiddlewareService : IAuthenticationMiddlewareService
         await m_CacheService.RemoveAsync(cacheKey);
     }
 
-    private async Task<AuthenticationResponse?> WaitForAuthenticationAsync(string guid, CancellationToken token)
+    private async Task<AuthenticationResponse?> PromptForAuthenticationAsync(AuthenticationRequest request, string guid)
     {
+        var pending = new TaskCompletionSource<AuthenticationResponse?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        m_CurrentRequests.TryAdd(guid, pending);
         try
         {
-            m_Logger.LogDebug("WaitForAuthenticationAsync started. Guid={Guid}", guid);
-            AuthenticationResponse? response;
-            while (!m_NotifiedRequests.TryRemove(guid, out response))
-            {
-                token.ThrowIfCancellationRequested();
-                await Task.Delay(100, token);
-            }
+            await request.Context.Interaction.SendResponseAsync(InteractionCallback.Modal(AuthModalModule.AuthModal(guid)));
+            m_Logger.LogDebug("Auth modal sent. Guid={Guid}, UserId={UserId}", guid, request.Context.Interaction.User.Id);
 
-            m_Logger.LogDebug("Authentication response dequeued. Guid={Guid}", guid);
+            // Start the timeout only after sending. A submission and expiry compete for the same completion.
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(TimeoutMinutes));
+            using var registration = timeout.Token.Register(() => pending.TrySetResult(null));
+            m_Logger.LogDebug("Waiting for authentication response. Guid={Guid}, TimeoutMinutes={TimeoutMinutes}", guid,
+                TimeoutMinutes);
+            m_Logger.LogDebug("WaitForAuthenticationAsync started. Guid={Guid}", guid);
+            var response = await pending.Task;
+            if (response is null)
+                m_Logger.LogDebug("WaitForAuthenticationAsync canceled. Guid={Guid}", guid);
+            else
+                m_Logger.LogDebug("Authentication response dequeued. Guid={Guid}", guid);
             return response;
-        }
-        catch (OperationCanceledException)
-        {
-            m_Logger.LogDebug("WaitForAuthenticationAsync canceled. Guid={Guid}", guid);
-            return null;
         }
         finally
         {
-            m_NotifiedRequests.TryRemove(guid, out _);
+            // Close the registration even if sending the modal failed.
+            pending.TrySetResult(null);
             m_CurrentRequests.TryRemove(guid, out _);
         }
     }
 }
-
-
