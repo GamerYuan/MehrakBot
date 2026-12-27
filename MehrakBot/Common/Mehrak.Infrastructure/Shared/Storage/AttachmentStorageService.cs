@@ -78,39 +78,31 @@ public sealed class AttachmentStorageService : IAttachmentStorageService
             Key = objectKey,
         };
 
-        MemoryStream stream = new();
+        MemoryStream stream;
 
         try
         {
             using var response = await m_S3.GetObjectAsync(getReq, cancellationToken).ConfigureAwait(false);
 
             if ((int)response.HttpStatusCode >= 300)
-            {
-                await stream.DisposeAsync().ConfigureAwait(false);
                 return null;
-            }
 
-            await response.ResponseStream.CopyToAsync(stream, cancellationToken).ConfigureAwait(false);
+            stream = await S3DownloadBuffer.ReadAsync(response, cancellationToken).ConfigureAwait(false);
         }
         catch (AmazonS3Exception ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
-            await stream.DisposeAsync().ConfigureAwait(false);
             return null;
         }
         catch (HttpIOException)
         {
             // Metadata exists (HEAD 200) but the backing data was reclaimed; treat as unavailable.
             m_Logger.LogDebug("Attachment {FileName} metadata exists but data is unavailable", storageFileName);
-            await stream.DisposeAsync().ConfigureAwait(false);
             return null;
         }
         catch (IOException)
         {
-            await stream.DisposeAsync().ConfigureAwait(false);
             return null;
         }
-
-        stream.Position = 0;
 
         if (stream.Length == 0)
         {

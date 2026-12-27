@@ -6,6 +6,8 @@ using Mehrak.Application.Hsr.CharList;
 using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Services.Types;
 using Mehrak.Application.Tests.TestUtils;
+using Mehrak.Domain.Image;
+using Mehrak.Domain.Shared.Common;
 using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.Hsr.Types;
@@ -81,6 +83,41 @@ public class HsrCharListCardServiceTests
         Assert.That(bytes, Is.Not.Empty);
         using var goldenStream = new MemoryStream(goldenImage);
         Assert.That(memoryStream, IsImage.IdenticalTo(goldenStream), "Generated image should match the golden image");
+    }
+
+    [Test]
+    public async Task GetCardAsync_WeaponFails_WaitsForConcurrentAvatarAndReportsWeaponError()
+    {
+        var data = JsonSerializer.Deserialize<HsrBasicCharacterData>(
+            await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "TestData", "Hsr", "CharList_TestData_1.json")),
+            JsonOptions)!;
+        var character = data.AvatarList.First(x => x.Equip is not null);
+        var weaponName = character.Equip!.ToIconImageName();
+        var avatarName = character.ToAvatarImageName();
+        var avatar = new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var repository = new Mock<IImageRepository>(MockBehavior.Strict);
+        repository.Setup(x => x.DownloadFileToStreamAsync(weaponName, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ImageNotFoundException(weaponName));
+        repository.Setup(x => x.DownloadFileToStreamAsync(avatarName, It.IsAny<CancellationToken>()))
+            .Returns(avatar.Task);
+
+        var service = new HsrCharListCardService(repository.Object,
+            Mock.Of<ILogger<HsrCharListCardService>>(), CardBenchmarkMetrics.Create());
+        var context = new BaseCardGenerationContext<IEnumerable<HsrCharacterInformation>>(
+            TestUserId, [character], GetTestUserGameData());
+        var generation = service.GetCardAsync(context);
+        try
+        {
+            repository.Verify(x => x.DownloadFileToStreamAsync(avatarName, It.IsAny<CancellationToken>()), Times.Once);
+            Assert.That(generation.IsCompleted, Is.False);
+        }
+        finally
+        {
+            avatar.SetException(new ImageNotFoundException(avatarName));
+        }
+
+        var error = await Assert.ThrowsAsync<ImageNotFoundException>(() => generation);
+        Assert.That(error.FileName, Is.EqualTo(weaponName));
     }
 
     private static GameProfileDto GetTestUserGameData()

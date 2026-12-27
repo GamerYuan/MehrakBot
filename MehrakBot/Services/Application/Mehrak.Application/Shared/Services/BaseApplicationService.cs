@@ -1,6 +1,7 @@
 ﻿#region
 
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Utility;
@@ -266,11 +267,18 @@ public abstract class BaseAttachmentApplicationService : BaseApplicationService
 
     protected static string GetFileName(string serializedData, string extension, string gameUid, string? extraData = null)
     {
-        var input = extraData != null
-            ? $"{gameUid}_{serializedData}_{extraData}"
-            : $"{gameUid}_{serializedData}";
-        var hashBytes = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(input));
-        return $"{Convert.ToHexString(hashBytes).ToLowerInvariant()}.{extension}";
+        return GetFileName(Encoding.UTF8.GetBytes(serializedData ?? string.Empty), extension, gameUid, extraData);
+    }
+
+    private static string GetFileName(ReadOnlySpan<byte> serializedData, string extension, string gameUid, string? extraData = null)
+    {
+        // Preserve the original separators without constructing a UTF-16 copy of the JSON.
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(Encoding.UTF8.GetBytes(gameUid + "_"));
+        hash.AppendData(serializedData);
+        if (extraData != null)
+            hash.AppendData(Encoding.UTF8.GetBytes("_" + extraData));
+        return $"{Convert.ToHexStringLower(hash.GetHashAndReset())}.{extension}";
     }
 
     protected static string GetCardFileName<TData>(
@@ -292,7 +300,7 @@ public abstract class BaseAttachmentApplicationService : BaseApplicationService
             Data: data,
             EffectiveInputs: effectiveInputs);
 
-        return GetFileName(JsonSerializer.Serialize(fingerprint), "jpg", profile.GameUid);
+        return GetFileName(JsonSerializer.SerializeToUtf8Bytes(fingerprint), "jpg", profile.GameUid);
     }
 
     protected async Task<bool> StoreAttachmentAsync(

@@ -1,5 +1,6 @@
 ﻿namespace Mehrak.Application.Shared.Renderers.Extensions;
 
+using System.Runtime.InteropServices;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
@@ -54,17 +55,12 @@ public sealed class CropTransparentPixelsProcessor<TPixel> : IImageProcessor<TPi
     {
         var bounds = GetContentBounds(m_Source, m_SourceRectangle);
 
-        // If the image is entirely transparent, we might choose to return a 1x1 empty image 
-        // or the original. Here we'll just return to avoid errors, or crop to 1x1.
         if (bounds.IsEmpty)
-        {
             return;
-        }
 
-        // Use the built-in CropProcessor to perform the actual crop resize operation.
-        // This safely handles the mutation of the source image's frames.
+        // Even a full-size crop lets ImageSharp update frame and EXIF metadata.
         var cropProcessor = new CropProcessor(bounds, m_Source.Size);
-        var cropWorker = cropProcessor.CreatePixelSpecificCloningProcessor(m_Configuration, m_Source, m_SourceRectangle);
+        using var cropWorker = cropProcessor.CreatePixelSpecificCloningProcessor(m_Configuration, m_Source, m_SourceRectangle);
         cropWorker.Execute();
     }
 
@@ -75,37 +71,66 @@ public sealed class CropTransparentPixelsProcessor<TPixel> : IImageProcessor<TPi
 
     private static Rectangle GetContentBounds(Image<TPixel> image, Rectangle sourceRectangle)
     {
-        int minX = int.MaxValue, minY = int.MaxValue, maxX = 0, maxY = 0;
-        const float alphaThreshold = 0.2f;
-
-        sourceRectangle = Rectangle.Intersect(sourceRectangle, new Rectangle(0, 0, image.Width, image.Height));
-        if (sourceRectangle.IsEmpty)
+        var region = Rectangle.Intersect(sourceRectangle, image.Bounds);
+        if (region.Width <= 0 || region.Height <= 0)
             return Rectangle.Empty;
 
+        var bounds = Rectangle.Empty;
         image.ProcessPixelRows(accessor =>
         {
-            for (var y = sourceRectangle.Y; y < sourceRectangle.Y + sourceRectangle.Height; y++)
+            var top = region.Top;
+            var bottom = region.Bottom - 1;
+            int left;
+            while ((left = FindVisible(accessor.GetRowSpan(top).Slice(region.Left, region.Width), fromEnd: false)) < 0)
             {
-                var row = accessor.GetRowSpan(y);
-                for (var x = sourceRectangle.X; x < sourceRectangle.X + sourceRectangle.Width; x++)
-                {
-                    var rgba = row[x].ToScaledVector4();
-                    if (rgba.W > alphaThreshold)
-                    {
-                        minX = Math.Min(minX, x);
-                        minY = Math.Min(minY, y);
-                        maxX = Math.Max(maxX, x);
-                        maxY = Math.Max(maxY, y);
-                    }
-                }
+                if (++top > bottom)
+                    return;
             }
+
+            while (bottom > top && FindVisible(accessor.GetRowSpan(bottom).Slice(region.Left, region.Width), fromEnd: false) < 0)
+                bottom--;
+
+            // Only pixels outside the known horizontal bounds can widen the crop.
+            var right = left;
+            for (var y = top; y <= bottom; y++)
+            {
+                var row = accessor.GetRowSpan(y).Slice(region.Left, region.Width);
+                var first = FindVisible(row[..left], fromEnd: false);
+                if (first >= 0)
+                    left = first;
+                var last = FindVisible(row[(right + 1)..], fromEnd: true);
+                if (last >= 0)
+                    right += last + 1;
+                if (left == 0 && right == region.Width - 1)
+                    break;
+            }
+
+            bounds = new Rectangle(region.Left + left, top, right - left + 1, bottom - top + 1);
         });
 
-        if (minX > maxX || minY > maxY)
-            return Rectangle.Empty;
+        return bounds;
+    }
 
-        return new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1);
+    private static int FindVisible(ReadOnlySpan<TPixel> row, bool fromEnd)
+    {
+        // Little-endian RGBA/BGRA stores alpha in the high byte. Search packed pixels
+        // using vectorized span operations, ignoring RGB for all alpha values <= 51.
+        if (BitConverter.IsLittleEndian && (typeof(TPixel) == typeof(Rgba32) || typeof(TPixel) == typeof(Bgra32)))
+        {
+            const uint maxTransparent = 0x33FFFFFF;
+            var pixels = MemoryMarshal.Cast<TPixel, uint>(row);
+            return fromEnd
+                ? pixels.LastIndexOfAnyExceptInRange(0u, maxTransparent)
+                : pixels.IndexOfAnyExceptInRange(0u, maxTransparent);
+        }
+
+        for (var i = 0; i < row.Length; i++)
+        {
+            var x = fromEnd ? row.Length - 1 - i : i;
+            if (row[x].ToScaledVector4().W > 0.2f)
+                return x;
+        }
+
+        return -1;
     }
 }
-
-

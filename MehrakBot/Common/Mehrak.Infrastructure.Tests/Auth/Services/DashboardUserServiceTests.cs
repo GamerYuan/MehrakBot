@@ -6,8 +6,10 @@ using Mehrak.Infrastructure.Auth.Entities;
 using Mehrak.Infrastructure.Auth.Services;
 using Mehrak.Infrastructure.Tests.TestUtils;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using Testcontainers.PostgreSql;
 
 namespace Mehrak.Infrastructure.Tests.Auth.Services;
 
@@ -53,6 +55,46 @@ internal sealed class DashboardUserServiceTests : IDisposable
     }
 
     #region GetDashboardUsersAsync
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task GetDashboardUsersAsync_MixedPermissions_MatchesIndividualSummaries(bool postgres)
+    {
+        await using var database = postgres ? new PostgreSqlBuilder("postgres:18.3").Build() : null;
+        if (database != null)
+            await database.StartAsync();
+
+        var commandCount = 0;
+        var builder = database == null
+            ? new DbContextOptionsBuilder<DashboardAuthDbContext>(m_DbFactory.CreateContextOptions<DashboardAuthDbContext>())
+            : new DbContextOptionsBuilder<DashboardAuthDbContext>().UseNpgsql(database.GetConnectionString());
+        builder.LogTo(_ => commandCount++, [RelationalEventId.CommandExecuted]);
+        await using var context = new DashboardAuthDbContext(builder.Options);
+        await context.Database.EnsureCreatedAsync();
+        var service = new DashboardUserService(context, m_MockSessionService.Object, NullLogger<DashboardUserService>.Instance);
+
+        void Add(long id, params string[] permissions) =>
+            context.DashboardPermissions.AddRange(permissions.Select(p => new DashboardPermission { DiscordId = id, Permission = p }));
+
+        Add(2, "game_write:zenlesszonezero", "game_write:genshin", "game_write:unknown");
+        Add(10, "SuperAdmin", "RootUser");
+        Add(30, "rootuser", "game_write:unsupported");
+        Add(40, "GAME_WRITE:Genshin", "game_write:genshin", "game_write:honkaistarrail");
+        await context.SaveChangesAsync();
+        var expected = new[]
+        {
+            await service.GetDashboardUserByDiscordIdAsync(10),
+            await service.GetDashboardUserByDiscordIdAsync(2),
+            await service.GetDashboardUserByDiscordIdAsync(40)
+        };
+
+        commandCount = 0;
+        var result = await service.GetDashboardUsersAsync();
+
+        if (postgres)
+            Assert.That(commandCount, Is.EqualTo(1));
+        Assert.That(result, Is.EqualTo(expected).UsingPropertiesComparer());
+    }
 
     [Test]
     public async Task GetDashboardUsersAsync_UsersWithSuperAdminOrGameWrite_ReturnsBoth()

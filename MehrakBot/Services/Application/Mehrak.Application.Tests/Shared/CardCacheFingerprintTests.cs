@@ -16,6 +16,25 @@ namespace Mehrak.Application.Tests.Shared;
 public sealed class CardCacheFingerprintTests
 {
     [Test]
+    public void CardName_MatchesExistingCacheEntryWithUnicodeInputs()
+    {
+        var profile = new GameProfileDto { GameUid = "uid_星", Nickname = "Paimon 🌙", Level = 60 };
+
+        var name = TestAttachmentService.BuildName("genshin", "abyss", "v1", new[] { 1, 2, 3 }, profile,
+            new { Floor = 12 });
+
+        Assert.That(name, Is.EqualTo("40eaf20d4ec1153c8052a1eed4675b6de5425b869e0253c52f0859ac34e9040c.jpg"));
+    }
+
+    [TestCase(null, "fe1471e3a970d9a216fe512a3bd2f83105efa384b64dcc5648ad0d3bfdfd88eb.png")]
+    [TestCase("", "e3790b524f046547f48de56b7e0770513950fa1a7e5339e2df7059ef032f3136.png")]
+    [TestCase("ö_雪", "f9bd36354e6f8710c97786d488562d04030cd922a4c6602d205e7b735e2750e3.png")]
+    public void AttachmentName_PreservesOptionalSuffix(string? extraData, string expected)
+    {
+        Assert.That(TestAttachmentService.BuildAttachmentName(extraData), Is.EqualTo(expected));
+    }
+
+    [Test]
     public void UnchangedInputs_ReuseTheSameName()
     {
         var profile = new GameProfileDto { GameUid = "uid", Nickname = "Traveler", Level = 60 };
@@ -144,6 +163,9 @@ public sealed class CardCacheFingerprintTests
     {
         private TestAttachmentService() : base(null!, null!, null!, null!)
         { }
+
+        public static string BuildAttachmentName(string? extraData) =>
+            GetFileName("hello_🌙", "png", "uid_星", extraData);
 
         public static string BuildName<TData>(
             string game,

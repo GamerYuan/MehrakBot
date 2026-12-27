@@ -12,6 +12,7 @@ using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.User.Models;
 using Mehrak.Infrastructure.User;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -103,6 +104,74 @@ public class CommandExecutorPresentationTests
         m_Application.Setup(x => x.ExecuteCommandAsync(It.IsAny<ExecuteRequest>(), null, null, default))
             .Returns(new AsyncUnaryCall<Mehrak.Domain.Protobuf.CommandResult>(Task.FromResult(result), Task.FromResult(new Metadata()),
                 () => Status.DefaultSuccess, () => [], () => { }));
+
+    [TestCase("asia", null, "asia", 0)]
+    [TestCase("asia", "asia", "asia", 0)]
+    [TestCase("asia", "europe", "europe", 1)]
+    [TestCase(null, "asia", "asia", 1)]
+    [TestCase(null, null, null, 0)]
+    public async Task ValidateServer_UsesOnlyRequestedProfileAndGameAndSavesOnlyChanges(
+        string? stored, string? supplied, string? expected, int expectedSaves)
+    {
+        var db = ConfigureServerValidation();
+        db.Regions.Add(new() { ProfileId = 12, Game = Game.HonkaiStarRail, Region = "other-game" });
+        db.Regions.Add(new() { ProfileId = 13, Game = Game.Genshin, Region = "other-profile" });
+        if (stored != null)
+            db.Regions.Add(new() { ProfileId = 12, Game = Game.Genshin, Region = stored });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var saves = 0;
+        db.SavingChanges += (_, _) => saves++;
+        if (supplied != null) m_Executor.Parameters.Add("server", supplied);
+
+        await m_Executor.ExecuteAsync(1);
+
+        Assert.That(saves, Is.EqualTo(expectedSaves));
+        if (supplied == null) Assert.That(db.ChangeTracker.Entries(), Is.Empty);
+        if (expected == null)
+        {
+            Assert.That(m_Messages.Single(), Does.Contain("Server is required for first time use"));
+            m_Application.Verify(x => x.ExecuteCommandAsync(It.IsAny<ExecuteRequest>(), null, null, default), Times.Never);
+        }
+        else
+        {
+            m_Application.Verify(x => x.ExecuteCommandAsync(
+                It.Is<ExecuteRequest>(r => r.Parameters["server"] == expected), null, null, default), Times.Once);
+        }
+
+        var regions = await db.Regions.AsNoTracking().ToListAsync();
+        Assert.That(regions.SingleOrDefault(x => x.ProfileId == 12 && x.Game == Game.Genshin)?.Region, Is.EqualTo(expected));
+        Assert.That(regions.Single(x => x.ProfileId == 13).Region, Is.EqualTo("other-profile"));
+        Assert.That(regions.Single(x => x.Game == Game.HonkaiStarRail).Region, Is.EqualTo("other-game"));
+    }
+
+    [Test]
+    public async Task ValidateServer_ExplicitSelectionOverridesDatabaseChangeDespiteStaleTrackedRegion()
+    {
+        var db = ConfigureServerValidation();
+        db.Regions.Add(new() { ProfileId = 12, Game = Game.Genshin, Region = "asia" });
+        await db.SaveChangesAsync();
+        using var scope = m_Factory.ScopeFactory.CreateScope();
+        var other = scope.ServiceProvider.GetRequiredService<UserDbContext>();
+        (await other.Regions.SingleAsync()).Region = "europe";
+        await other.SaveChangesAsync();
+        m_Executor.Parameters.Add("server", "asia");
+
+        await m_Executor.ExecuteAsync(1);
+
+        Assert.That((await db.Regions.AsNoTracking().SingleAsync()).Region, Is.EqualTo("asia"));
+    }
+
+    private UserDbContext ConfigureServerValidation()
+    {
+        var user = new UserDto { Id = 42, Profiles = [new UserProfileDto { Id = 12, ProfileId = 1 }] };
+        m_Auth.Setup(x => x.GetAuthenticationAsync(It.IsAny<AuthenticationRequest>())).ReturnsAsync(
+            AuthenticationResult.Success(42, 123, "synthetic-ltoken", user, m_Executor.Context));
+        m_Executor.ValidateServer = true;
+        m_Executor.Parameters.Add("game", Game.Genshin);
+        Return(Result.Failure(Mehrak.Domain.Command.Models.CommandFailureReason.Timeout, CommandErrorCode.Timeout));
+        return m_Scope.ServiceProvider.GetRequiredService<UserDbContext>();
+    }
 
     private TrackingStream StoreStream(string key)
     {
@@ -371,6 +440,53 @@ public class CommandExecutorPresentationTests
         Assert.That(Flags(m_Messages.Last()), Is.EqualTo(MessageFlags.IsComponentsV2));
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task OverlappingDownloads_FirstFinishesLast_PreservesOrderOrDisposesOnFailure(bool secondFails)
+    {
+        var first = new TrackingStream("first-file-bytes");
+        var second = new TrackingStream("second-file-bytes");
+        m_Streams.AddRange([first, second]);
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        m_Storage.Setup(x => x.DownloadAsync("first.png", default)).Returns(async () =>
+        {
+            firstStarted.SetResult();
+            await secondFinished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            return new AttachmentDownloadResult(first, "image/png");
+        });
+        m_Storage.Setup(x => x.DownloadAsync("second.png", default)).Returns(async () =>
+        {
+            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            secondFinished.SetResult();
+            if (secondFails)
+                throw new IOException("Synthetic storage failure");
+            return new AttachmentDownloadResult(second, "image/png");
+        });
+        Return(Result.Success(CharacterCardsOutcome.Create(Game.Genshin, "uid",
+        [
+            CharacterCardItem.Generated("a", "A", 1, StorageReference.Attachment("first.png")),
+            CharacterCardItem.Generated("b", "B", 2, StorageReference.Attachment("second.png"))
+        ])));
+
+        await m_Executor.ExecuteAsync(1);
+
+        Assert.That(first.IsDisposed, Is.True);
+        if (secondFails)
+        {
+            Assert.That(m_Messages.Single(), Does.Contain("An unexpected error occurred"));
+            Assert.That(Flags(m_Messages.Single()), Is.EqualTo(MessageFlags.Ephemeral));
+            m_Metrics.Verify(x => x.TrackCommand("test", 42, false), Times.Once);
+            return;
+        }
+
+        Assert.That(second.IsDisposed, Is.True);
+        var body = m_Messages.Last();
+        Assert.That(body, Does.Contain("first-file-bytes").And.Contain("second-file-bytes"));
+        Assert.That(body.IndexOf("first-file-bytes", StringComparison.Ordinal),
+            Is.LessThan(body.IndexOf("second-file-bytes", StringComparison.Ordinal)));
+    }
+
     private static MessageFlags Flags(string body)
     {
         // Attachment messages are multipart: extract the payload_json part rather than file data.
@@ -384,7 +500,7 @@ public class CommandExecutorPresentationTests
         return (MessageFlags)json.RootElement.GetProperty("flags").GetInt32();
     }
 
-    private sealed class TrackingStream() : MemoryStream(Encoding.UTF8.GetBytes("synthetic-image-bytes"))
+    private sealed class TrackingStream(string content = "synthetic-image-bytes") : MemoryStream(Encoding.UTF8.GetBytes(content))
     {
         public bool IsDisposed { get; private set; }
         protected override void Dispose(bool disposing)

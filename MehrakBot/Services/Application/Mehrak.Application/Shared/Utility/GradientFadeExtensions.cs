@@ -12,17 +12,15 @@ public static class GradientFadeExtensions
     public static IImageProcessingContext ApplyGradientFade(this IImageProcessingContext context,
         float fadeStart = 0.75f, EasingType easing = EasingType.InQuint)
     {
-        return context.ProcessPixelRowsAsVector4(row =>
+        var width = context.GetCurrentSize().Width;
+        var start = (int)(width * fadeStart);
+        if (start < 0)
         {
-            var width = row.Length;
-            var fadeStartX = (int)(width * fadeStart);
-            for (var x = fadeStartX; x < width; x++)
-            {
-                var t = 1f - (float)(x - fadeStartX) / (width - fadeStartX);
-                var alpha = Easing.Evaluate(easing, t);
-                row[x].W *= alpha;
-            }
-        });
+            // Preserve the original out-of-range failure in the row processor.
+            return context.ProcessPixelRowsAsVector4(_ => throw new IndexOutOfRangeException());
+        }
+
+        return context.ApplyGradientFade(start, width, easing);
     }
 
     /// <summary>
@@ -34,19 +32,27 @@ public static class GradientFadeExtensions
     public static IImageProcessingContext ApplyGradientFade(this IImageProcessingContext context,
         int fadeStart, int fadeEnd, EasingType easing = EasingType.None)
     {
+        var width = context.GetCurrentSize().Width;
+        var fadeWidth = fadeEnd - fadeStart;
+        var start = Math.Max(0, fadeStart);
+        var end = Math.Min(fadeEnd, width);
+        var factors = new float[fadeWidth > 0 && end > start ? end - start : 0];
+        for (var i = 0; i < factors.Length; i++)
+        {
+            var t = 1f - (float)(start + i - fadeStart) / fadeWidth;
+            factors[i] = Easing.Evaluate(easing, t);
+        }
+
         return context.ProcessPixelRowsAsVector4(row =>
         {
-            var width = row.Length;
-            var fadeWidth = fadeEnd - fadeStart;
             if (fadeWidth <= 0) return;
 
-            for (var x = Math.Max(0, fadeStart); x < Math.Min(fadeEnd, width); x++)
+            for (var i = 0; i < factors.Length; i++)
             {
-                var t = 1f - (float)(x - fadeStart) / fadeWidth;
-                row[x].W *= Easing.Evaluate(easing, t);
+                row[start + i].W *= factors[i];
             }
 
-            for (var x = Math.Max(0, fadeEnd); x < width; x++)
+            for (var x = Math.Max(0, fadeEnd); x < row.Length; x++)
             {
                 row[x].W = 0;
             }

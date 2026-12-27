@@ -160,6 +160,32 @@ public class ImageRepositoryTests
     }
 
     [Test]
+    public async Task DownloadFileToStreamAsync_PreservesImageBytesAfterResponseIsDisposed()
+    {
+        byte[] bytes = [1, 2, 3, 4, 5];
+        using var source = new MemoryStream(bytes);
+        var s3 = new Mock<IAmazonS3>();
+        s3.Setup(x => x.GetObjectAsync(It.IsAny<GetObjectRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GetObjectResponse
+            {
+                HttpStatusCode = HttpStatusCode.OK,
+                ContentLength = bytes.Length,
+                ResponseStream = source
+            });
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var repository = CreateRepository(s3.Object, cache);
+
+        await using var result = await repository.DownloadFileToStreamAsync("hsr/test.png");
+
+        Assert.That(source.CanRead, Is.False);
+        Assert.That(result.Position, Is.Zero);
+        using var copy = new MemoryStream();
+        await result.CopyToAsync(copy);
+        Assert.That(copy.ToArray(), Is.EqualTo(bytes));
+        Assert.That(await repository.FileExistsAsync("hsr/test.png"), Is.True);
+    }
+
+    [Test]
     public async Task DownloadFileToStreamAsync_NotFound_IsNotMarkedAsExistenceProbe()
     {
         var s3 = new Mock<IAmazonS3>();
