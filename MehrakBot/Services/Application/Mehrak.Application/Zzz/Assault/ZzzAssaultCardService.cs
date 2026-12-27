@@ -91,10 +91,15 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
         m_BaseBuddyImage.Mutate(ctx => ctx.Transform(new AffineTransformBuilder().AppendTranslation(new PointF(-45, 0))));
     }
 
-    protected override Image<Rgba32> CreateBackground()
+    private static (bool HasHard, int ParentY, int Height) GetLayout(ZzzAssaultData data)
     {
-        return new Image<Rgba32>(1, 1);
+        var hasHard = data.HasHard && data.HardList.Count > 0;
+        var parentY = hasHard ? 490 : 130;
+        return (hasHard, parentY, parentY + 100 + data.List.Count * 270 + 60);
     }
+
+    protected override Image<Rgba32> CreateBackground(ICardGenerationContext<ZzzAssaultData> context) =>
+        new(1050, GetLayout(context.Data).Height);
 
     public override async Task RenderCardAsync(
         Image<Rgba32> background,
@@ -103,9 +108,7 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
         CancellationToken cancellationToken = default)
     {
         var data = context.Data;
-        var hasHard = data.HasHard && data.HardList.Count > 0;
-        var parentY = hasHard ? 490 : 130;
-        var height = parentY + 100 + data.List.Count * 270 + 60;
+        var (hasHard, parentY, height) = GetLayout(data);
 
         var allFloors = hasHard ? [.. data.List, .. data.HardList] : data.List;
 
@@ -162,7 +165,8 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
 
         background.Mutate(ctx =>
         {
-            ctx.Resize(1050, height);
+            if (background.Width != 1050 || background.Height != height)
+                ctx.Resize(1050, height);
             var imageSize = ctx.GetCurrentSize();
 
             ctx.Paint(canvas =>
