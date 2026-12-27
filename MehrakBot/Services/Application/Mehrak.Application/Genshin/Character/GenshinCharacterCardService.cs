@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.ExceptionServices;
 using System.Text.RegularExpressions;
 using Mehrak.Application.Renderers.Extensions;
 using Mehrak.Application.Shared.Abstractions;
@@ -202,6 +203,40 @@ internal class GenshinCharacterCardService : CharacterCardServiceBase<GenshinCha
         if (charInfo.Constellations?.FirstOrDefault(x => x.Pos == 5)?.IsActived ?? false)
             AssignConstEffects(charInfo.Constellations[4], charInfo.Skills);
 
+        // Compose the background and portrait while the equipment and skill icons are in flight.
+        Color backgroundColor = default;
+        ExceptionDispatchInfo? backgroundError = null;
+        try
+        {
+            backgroundColor = GetBackgroundColor(charInfo.Base.Element ?? "None");
+            background.Mutate(ctx => ctx.Paint(canvas =>
+            {
+                canvas.Fill(Brushes.Solid(backgroundColor), new Rectangle(0, 0, background.Width, background.Height));
+
+                _ = canvas.SaveLayer(new GraphicsOptions { ColorBlendingMode = PixelColorBlendingMode.Overlay });
+                canvas.DrawImage(m_OverlayImage, m_OverlayImage.Bounds,
+                    new RectangleF(0, 0, background.Width, background.Height), KnownResamplers.Bicubic);
+                canvas.Restore();
+
+                var offsetX = context.PortraitConfig?.OffsetX ?? 0;
+                var offsetY = context.PortraitConfig?.OffsetY ?? 0;
+                var portraitDestination = new RectangleF(
+                    (1280 - characterPortrait.Width) / 2 + offsetX,
+                    100 + (1080 - characterPortrait.Height) / 2 + offsetY,
+                    characterPortrait.Width,
+                    characterPortrait.Height);
+                _ = LayerBoundsUtility.SaveLayer(canvas,
+                    LayerBoundsUtility.Inflate(portraitDestination, LayerBoundsUtility.AntialiasingFringe));
+                canvas.DrawImage(characterPortrait, characterPortrait.Bounds, portraitDestination, KnownResamplers.Bicubic);
+                canvas.Restore();
+            }));
+        }
+        catch (Exception ex)
+        {
+            // Keep asset and stat errors ahead of drawing failures.
+            backgroundError = ExceptionDispatchInfo.Capture(ex);
+        }
+
         var weaponImage = await weaponImageTask;
 
         (bool Active, Image Image)[] constellationIcons = [.. await Task.WhenAll(constellationTasks)];
@@ -258,32 +293,12 @@ internal class GenshinCharacterCardService : CharacterCardServiceBase<GenshinCha
                         .Take(7)
             ];
 
+        backgroundError?.Throw();
         background.Mutate(ctx =>
         {
-            var backgroundColor = GetBackgroundColor(charInfo.Base.Element ?? "None");
-
             ctx.Paint(canvas =>
             {
-                canvas.Fill(Brushes.Solid(backgroundColor), new Rectangle(0, 0, background.Width, background.Height));
-
-                _ = canvas.SaveLayer(new GraphicsOptions { ColorBlendingMode = PixelColorBlendingMode.Overlay });
-                canvas.DrawImage(m_OverlayImage, m_OverlayImage.Bounds,
-                    new RectangleF(0, 0, background.Width, background.Height), KnownResamplers.Bicubic);
-                canvas.Restore();
-
                 var textColor = Color.White;
-
-                var offsetX = context.PortraitConfig?.OffsetX ?? 0;
-                var offsetY = context.PortraitConfig?.OffsetY ?? 0;
-                var portraitDestination = new RectangleF(
-                    (1280 - characterPortrait.Width) / 2 + offsetX,
-                    100 + (1080 - characterPortrait.Height) / 2 + offsetY,
-                    characterPortrait.Width,
-                    characterPortrait.Height);
-                _ = LayerBoundsUtility.SaveLayer(canvas,
-                    LayerBoundsUtility.Inflate(portraitDestination, LayerBoundsUtility.AntialiasingFringe));
-                canvas.DrawImage(characterPortrait, characterPortrait.Bounds, portraitDestination, KnownResamplers.Bicubic);
-                canvas.Restore();
 
                 canvas.DrawBoundedTextWithShadow(charInfo.Base.Name, Fonts.Title, new PointF(70, 55), textColor);
 

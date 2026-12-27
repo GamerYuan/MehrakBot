@@ -5,7 +5,10 @@ using Mehrak.Application.Genshin.Character;
 using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Services.Types;
 using Mehrak.Application.Tests.TestUtils;
+using Mehrak.Domain.Image;
+using Mehrak.Domain.Shared.Common;
 using Mehrak.Domain.Shared.Enums;
+using Mehrak.Domain.User.Abstractions;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.Genshin.Types;
 using Microsoft.Extensions.Logging;
@@ -118,6 +121,38 @@ public class GenshinCharacterCardServiceTests
         file.Position = 0;
         using var goldenStream2 = new MemoryStream(goldenImage);
         Assert.That(file, IsImage.IdenticalTo(goldenStream2));
+    }
+
+    [Test]
+    public async Task GetCardAsync_WhenWeaponAndPanelFail_PreservesMissingWeaponError()
+    {
+        var character = JsonSerializer.Deserialize<GenshinCharacterDetail>(
+            await File.ReadAllTextAsync(Path.Combine(TestDataPath, "Genshin", "Aether_TestData.json")))!.List[0];
+        var missing = new ImageNotFoundException(character.Weapon.ToBaseImageName());
+        using var icon = PortraitServiceMockFactory.CreateSolidColorPngStream(32, 32, (255, 0, 0));
+        var bytes = icon.ToArray();
+        var weaponRequested = false;
+        var images = new Mock<IImageRepository>();
+        images.Setup(x => x.DownloadFileToStreamAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string name, CancellationToken _) =>
+            {
+                if (name != missing.FileName) return Task.FromResult<Stream>(new MemoryStream(bytes, false));
+                weaponRequested = true;
+                return Task.FromException<Stream>(missing);
+            });
+
+        var service = new GenshinCharacterCardService(images.Object,
+            Mock.Of<ILogger<GenshinCharacterCardService>>(), CardBenchmarkMetrics.Create());
+        await service.InitializeAsync();
+
+        // Loading and fading the portrait succeed. Reading the panel offsets fails.
+        var context = new Mock<ICardGenerationContext<GenshinCharacterInformation>>();
+        context.SetupGet(x => x.Data).Returns(character);
+        context.SetupGet(x => x.PortraitConfig).Returns(() =>
+            weaponRequested ? throw new InvalidOperationException("Drawing failed") : null);
+
+        var error = await Assert.ThrowsAsync<ImageNotFoundException>(() => service.GetCardAsync(context.Object));
+        Assert.That(error, Is.SameAs(missing));
     }
 
     private static GameProfileDto GetTestUserGameData()
