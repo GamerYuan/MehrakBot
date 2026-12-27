@@ -3,10 +3,14 @@
 using System.Text.Json;
 using Mehrak.Application.Hsr.Character;
 using Mehrak.Application.Shared.Abstractions;
+using Mehrak.Application.Shared.Renderers;
 using Mehrak.Application.Shared.Services.Types;
 using Mehrak.Application.Tests.TestUtils;
 using Mehrak.Domain.Character.Models;
+using Mehrak.Domain.Image;
+using Mehrak.Domain.Shared.Common;
 using Mehrak.Domain.Shared.Enums;
+using Mehrak.Domain.User.Abstractions;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.Hsr.Types;
 using Mehrak.Infrastructure.Relic;
@@ -94,6 +98,45 @@ public class HsrCharacterCardServiceTests
         var generatedImageStream = await characterCardService.GetCardAsync(cardContext);
 
         await AssertImageMatches(generatedImageStream, goldenImagePath, testName);
+    }
+
+    [Test]
+    public async Task RenderCardAsync_WhenEquipmentAndPanelFail_PreservesMissingEquipmentError()
+    {
+        var data = JsonSerializer.Deserialize<HsrCharacterInformation>(
+            await File.ReadAllTextAsync(Path.Combine(TestDataPath, "Stelle_TestData.json")))!;
+        var missing = new ImageNotFoundException(data.Equip!.ToImageName());
+        using var icon = new Image<Rgba32>(32, 32);
+        using var png = new MemoryStream();
+        await icon.SaveAsPngAsync(png);
+        var bytes = png.ToArray();
+        var images = new Mock<IImageRepository>();
+        var equipmentRequested = false;
+        images.Setup(x => x.DownloadFileToStreamAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string name, CancellationToken _) =>
+            {
+                if (name != missing.FileName) return Task.FromResult<Stream>(new MemoryStream(bytes, false));
+                equipmentRequested = true;
+                return Task.FromException<Stream>(missing);
+            });
+
+        // Let portrait loading succeed, then fail when the panel reads the drawing offsets.
+        var context = new Mock<ICardGenerationContext<HsrCharacterInformation>>();
+        context.SetupGet(x => x.Data).Returns(data);
+        context.SetupGet(x => x.PortraitConfig).Returns(() =>
+            equipmentRequested ? throw new InvalidOperationException("Drawing failed") : null);
+
+        using var provider = new ServiceCollection()
+            .AddScoped(_ => m_DbFactory.CreateDbContext<RelicDbContext>())
+            .BuildServiceProvider();
+        var service = new HsrCharacterCardService(images.Object, provider.GetRequiredService<IServiceScopeFactory>(),
+            Mock.Of<ILogger<HsrCharacterCardService>>(), CardBenchmarkMetrics.Create());
+        using var background = new Image<Rgba32>(1920, 1200);
+        using var disposables = new DisposableBag();
+
+        var error = await Assert.ThrowsAsync<ImageNotFoundException>(
+            () => service.RenderCardAsync(background, context.Object, disposables));
+        Assert.That(error, Is.SameAs(missing));
     }
 
     private static GameProfileDto GetTestUserGameData()
