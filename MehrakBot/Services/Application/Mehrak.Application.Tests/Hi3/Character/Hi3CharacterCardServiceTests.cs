@@ -210,6 +210,38 @@ internal class Hi3CharacterCardServiceTests
         await AssertImageMatches(generatedImageStream, goldenImagePath, "Hi3Character_DownloadFailFallback");
     }
 
+    [Test]
+    public async Task GetCardAsync_LoadsEquipmentConcurrentlyAndPreservesWeaponError()
+    {
+        var character = JsonSerializer.Deserialize<Hi3CharacterDetail>(
+            await File.ReadAllTextAsync(Path.Combine(TestDataPath, "Character_TestData_1.json")),
+            new JsonSerializerOptions { NumberHandling = JsonNumberHandling.AllowReadingFromString })!;
+        var repository = new Mock<IImageRepository>();
+        repository.Setup(x => x.DownloadFileToStreamAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string name, CancellationToken token) =>
+                S3TestHelper.Instance.ImageRepository.DownloadFileToStreamAsync(name, token));
+
+        var stigmataStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var weaponError = new CommandException("Weapon unavailable");
+        repository.Setup(x => x.DownloadFileToStreamAsync(character.Weapon.ToImageName(), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                await stigmataStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                throw weaponError;
+            });
+        repository.Setup(x => x.DownloadFileToStreamAsync(character.Stigmatas[0].ToImageName(), It.IsAny<CancellationToken>()))
+            .Callback(() => stigmataStarted.SetResult())
+            .ThrowsAsync(new CommandException("Stigmata unavailable"));
+
+        var service = new Hi3CharacterCardService(repository.Object, Mock.Of<ILogger<Hi3CharacterCardService>>(),
+            CardBenchmarkMetrics.Create());
+        await service.InitializeAsync();
+        var context = new BaseCardGenerationContext<Hi3CharacterDetail>(TestUserId, character, GetTestUserGameData());
+
+        var error = await Assert.ThrowsAsync<CommandException>(async () => await service.GetCardAsync(context));
+        Assert.That(error, Is.SameAs(weaponError));
+    }
+
     private static GameProfileDto GetTestUserGameData()
     {
         return new GameProfileDto
