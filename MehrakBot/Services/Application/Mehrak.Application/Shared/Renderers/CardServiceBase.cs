@@ -119,10 +119,7 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
 
             await RenderCardAsync(background, context, disposables, cancellationToken);
 
-            // Most card fixtures fit in 0.625 bytes per pixel. Larger JPEGs can still grow the stream.
-            const double EstimatedBytesPerPixel = 0.625;
-            const int MaxInitialCapacity = 3 * 1024 * 1024;
-            stream.Capacity = (int)Math.Min(MaxInitialCapacity, EstimatedBytesPerPixel * background.Width * background.Height);
+            stream.Capacity = GetInitialJpegCapacity(background.Size, context);
             await background.SaveAsJpegAsync(stream, JpegEncoder, cancellationToken);
             stream.Position = 0;
 
@@ -153,6 +150,14 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
         {
             disposables.Dispose();
         }
+    }
+
+    protected virtual int GetInitialJpegCapacity(Size size, ICardGenerationContext<TData> context)
+    {
+        // Most card fixtures fit in 0.625 bytes per pixel. Larger JPEGs can still grow the stream.
+        const double EstimatedBytesPerPixel = 0.625;
+        const int MaxInitialCapacity = 3 * 1024 * 1024;
+        return (int)Math.Min(MaxInitialCapacity, EstimatedBytesPerPixel * size.Width * size.Height);
     }
 
     protected virtual Image<Rgba32> CreateBackground(ICardGenerationContext<TData> context) => CreateBackground();

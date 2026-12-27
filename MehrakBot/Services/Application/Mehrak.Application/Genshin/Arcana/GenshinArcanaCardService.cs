@@ -54,6 +54,12 @@ public class GenshinArcanaCardService : CardServiceBase<GenshinTarotCardState>, 
     {
     }
 
+    protected override int GetInitialJpegCapacity(Size size, ICardGenerationContext<GenshinTarotCardState> context)
+    {
+        // The 2400px grid fits in 3 MiB when locked, but reaches 3.5 MiB with all artwork unlocked.
+        return context.Data.CurrNum == 0 ? base.GetInitialJpegCapacity(size, context) : (int)(3.75 * 1024 * 1024);
+    }
+
     public override async Task LoadStaticResourcesAsync(CancellationToken cancellationToken = default)
     {
         await m_InitializationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
