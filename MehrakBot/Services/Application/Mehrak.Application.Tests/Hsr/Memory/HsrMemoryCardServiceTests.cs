@@ -86,6 +86,29 @@ public class HsrMemoryCardServiceTests
         Assert.That(memoryStream, IsImage.IdenticalTo(goldenStream));
     }
 
+    [Test]
+    public async Task GetCardAsync_DuplicateAndUnknownFloors_UsesFirstMatchingRecord()
+    {
+        await using var file = File.OpenRead(Path.Combine(TestDataPath, "Hsr", "Moc_TestData_6.json"));
+        var data = (await JsonSerializer.DeserializeAsync<HsrMemoryInformation>(file))!;
+        var context = new BaseCardGenerationContext<HsrMemoryInformation>(TestUserId, data, GetTestUserGameData());
+        context.SetParameter("server", Server.Asia);
+
+        await using var original = await m_Service.GetCardAsync(context);
+        var floors = data.AllFloorDetail!;
+        var first = floors.Single();
+        floors.Add(new FloorDetail { Name = first.Name, IsFast = !first.IsFast, StarNum = first.StarNum + 1 });
+        floors.Add(new FloorDetail { Name = "Unknown" });
+        floors.Add(new FloorDetail { Name = "Out of range (XIII)" });
+
+        await using var repeated = await m_Service.GetCardAsync(context);
+        using var expected = new MemoryStream();
+        using var actual = new MemoryStream();
+        await original.CopyToAsync(expected);
+        await repeated.CopyToAsync(actual);
+        Assert.That(actual.ToArray(), Is.EqualTo(expected.ToArray()));
+    }
+
     private static GameProfileDto GetTestUserGameData()
     {
         return new GameProfileDto

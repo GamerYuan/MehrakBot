@@ -89,46 +89,47 @@ internal class HsrMemoryCardService : CardServiceBase<HsrMemoryInformation>
             .DistinctBy(x => x.Id)
             .ToList();
 
-        var avatarTasks = avatarData
-            .Select(async x =>
-            {
-                await using var stream = await ImageRepository.DownloadFileToStreamAsync(x.ToImageName(), cancellationToken);
-                var avatar = new HsrAvatar(x.Id, x.Level, x.Rarity, x.Rank, await Image.LoadAsync<Rgba32>(stream, cancellationToken));
-                disposables.Add(avatar);
-                return avatar;
-            })
-            .ToList();
-        await Task.WhenAll(avatarTasks);
-
-        var avatarImages = avatarTasks.ToDictionary(x => x.Result.AvatarId, x => x.Result);
-
-        List<(int FloorNumber, FloorDetail? Data)> floorDetails =
-        [
-            .. Enumerable.Range(0, 12)
-                .Select(floorIndex =>
-                {
-                    var floorData = memoryData.AllFloorDetail!
-                        .FirstOrDefault(x => HsrUtility.GetFloorNumber(x.Name) - 1 == floorIndex);
-                    return (FloorNumber: floorIndex, Data: floorData);
-                })
-        ];
-
-        var pairBlobHeights = Enumerable.Range(0, 6)
-            .Select(pairIndex => Math.Max(
-                GetBlobHeight(floorDetails[pairIndex * 2].Data),
-                GetBlobHeight(floorDetails[pairIndex * 2 + 1].Data)))
-            .ToArray();
-        var height = 210 + (20 * 6) + pairBlobHeights.Sum();
-
-        background.Mutate(ctx =>
+        var avatars = Task.WhenAll(avatarData.Select(async x =>
         {
-            ctx.Resize(new ResizeOptions
+            var image = await LoadImageFromRepositoryAsync<Rgba32>(x.ToImageName(), disposables, cancellationToken);
+            return new HsrAvatar(x.Id, x.Level, x.Rarity, x.Rank, image);
+        }));
+
+        var floorDetails = new FloorDetail?[12];
+        var pairBlobHeights = new int[floorDetails.Length / 2];
+        Dictionary<int, HsrAvatar> avatarImages;
+        try
+        {
+            // Each floor uses the first matching record, even when the API returns duplicates.
+            var remaining = floorDetails.Length;
+            foreach (var floor in memoryData.AllFloorDetail!)
+            {
+                var index = HsrUtility.GetFloorNumber(floor.Name) - 1;
+                if ((uint)index >= floorDetails.Length || floorDetails[index] != null) continue;
+                floorDetails[index] = floor;
+                if (--remaining == 0) break;
+            }
+
+            for (var i = 0; i < pairBlobHeights.Length; i++)
+                pairBlobHeights[i] = Math.Max(GetBlobHeight(floorDetails[i * 2]), GetBlobHeight(floorDetails[i * 2 + 1]));
+
+            var height = 210 + 20 * pairBlobHeights.Length + pairBlobHeights.Sum();
+            background.Mutate(ctx => ctx.Resize(new ResizeOptions
             {
                 CenterCoordinates = new PointF(ctx.GetCurrentSize().Width / 2f, ctx.GetCurrentSize().Height / 2f),
                 Size = new Size(1550, height),
                 Mode = ResizeMode.Crop,
                 Sampler = KnownResamplers.Bicubic
-            });
+            }));
+        }
+        finally
+        {
+            // The request owns these images even if layout or resize fails.
+            avatarImages = (await avatars).ToDictionary(x => x.AvatarId);
+        }
+
+        background.Mutate(ctx =>
+        {
             var imageSize = ctx.GetCurrentSize();
 
             ctx.Paint(canvas =>
@@ -183,8 +184,9 @@ internal class HsrMemoryCardService : CardServiceBase<HsrMemoryInformation>
                 }, context.GameProfile.GameUid!, Brushes.Solid(Color.White), null);
 
                 var yOffset = 150;
-                foreach ((var floorNumber, var floorData) in floorDetails)
+                for (var floorNumber = 0; floorNumber < floorDetails.Length; floorNumber++)
                 {
+                    var floorData = floorDetails[floorNumber];
                     var xOffset = floorNumber % 2 * 750 + 50;
                     var blobHeight = pairBlobHeights[floorNumber / 2];
 

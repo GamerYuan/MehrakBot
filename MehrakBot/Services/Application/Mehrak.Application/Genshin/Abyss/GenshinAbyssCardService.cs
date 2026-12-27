@@ -71,59 +71,37 @@ internal class GenshinAbyssCardService : CardServiceBase<GenshinAbyssInformation
             .SelectMany(y => y.Battles!)
             .SelectMany(x => x.Avatars!).DistinctBy(x => x.Id).ToList();
 
-        var portraitAvatarTasks = portraitAvatarItems
-            .Select(async x =>
-            {
-                await using var stream = await ImageRepository.DownloadFileToStreamAsync(x.ToImageName(), cancellationToken);
-                var image = await Image.LoadAsync(stream, cancellationToken);
-                var avatar = new GenshinAvatar(x.Id, x.Level, x.Rarity, constMap[x.Id], image);
-                disposables.Add(avatar);
-                return avatar;
-            }).ToList();
-
-        await Task.WhenAll(portraitAvatarTasks);
-
-        var portraitAvatars = portraitAvatarTasks
-            .Select(t => t.Result)
-            .ToDictionary(x => x, x => x, GenshinAvatarIdComparer.Instance);
-
-        var lookup = portraitAvatars.GetAlternateLookup<int>();
-
         var sideAvatarItems = abyssData.DamageRank!.Concat(abyssData.DefeatRank!)
             .Concat(abyssData.EnergySkillRank!)
             .Concat(abyssData.NormalSkillRank!).Concat(abyssData.TakeDamageRank!).DistinctBy(x => x.AvatarId)
             .ToList();
 
-        var sideAvatarTasks = sideAvatarItems
-            .Select(async x => (x.AvatarId, Image: await LoadImageFromRepositoryAsync(x.ToImageName(), disposables, cancellationToken)))
-            .ToList();
+        // The request bag owns each image once. Floor and reveal entries only borrow it for drawing.
+        var portraits = Task.WhenAll(portraitAvatarItems.Select(async x =>
+        {
+            var name = x.ToImageName();
+            var image = await LoadImageFromRepositoryAsync(name, disposables, cancellationToken);
+            return (Name: name, Avatar: new GenshinAvatar(x.Id, x.Level, x.Rarity, constMap[x.Id], image));
+        }));
+        var sides = Task.WhenAll(sideAvatarItems.Select(async x =>
+            (x.AvatarId, Image: await LoadImageFromRepositoryAsync(x.ToImageName(), disposables, cancellationToken))));
 
-        await Task.WhenAll(sideAvatarTasks);
+        // Drain both groups before disposal and preserve portrait-first failure reporting.
+        await Task.WhenAll(portraits, sides).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        var floorPortraits = (await portraits).ToDictionary(x => x.Avatar.AvatarId);
+        var sideAvatarImages = (await sides).ToDictionary(x => x.AvatarId, x => x.Image);
 
-        var sideAvatarImages = sideAvatarTasks
-            .Select(t => t.Result)
-            .ToDictionary(x => x.AvatarId, x => x.Image);
+        var revealRankItems = await Task.WhenAll(abyssData.RevealRank!.Select(async x =>
+        {
+            var name = x.ToAvatarImageName();
+            var image = floorPortraits.TryGetValue(x.AvatarId, out var portrait) && portrait.Name == name
+                ? portrait.Avatar.AvatarImage
+                : await LoadImageFromRepositoryAsync(name, disposables, cancellationToken);
+            var avatar = new GenshinAvatar(x.AvatarId, 0, x.Rarity, constMap[x.AvatarId], image);
+            return (GenshinAvatar: avatar, Text: x.Value.ToString());
+        }));
 
-        var revealRankItems = abyssData.RevealRank!.ToList();
-
-        var revealRankTasks = revealRankItems
-            .Select(async x =>
-            {
-                await using var stream = await ImageRepository.DownloadFileToStreamAsync(x.ToAvatarImageName(), cancellationToken);
-                var image = await Image.LoadAsync(stream, cancellationToken);
-                var avatar = new GenshinAvatar(x.AvatarId, 0, x.Rarity, constMap[x.AvatarId], image);
-                disposables.Add(avatar);
-                return (RevealRankAvatar: x, GenshinAvatar: avatar);
-            }).ToList();
-
-        await Task.WhenAll(revealRankTasks);
-
-        var revealRankAvatars = revealRankTasks
-            .Select(t => t.Result)
-            .ToDictionary(
-                x => x.GenshinAvatar,
-                x => (x.GenshinAvatar, Text: x.RevealRankAvatar.Value.ToString()!),
-                GenshinAvatarIdComparer.Instance);
+        var revealRankAvatars = revealRankItems.ToDictionary(x => x.GenshinAvatar, GenshinAvatarIdComparer.Instance);
 
         var tzi = server.GetTimeZoneInfo();
 
@@ -346,7 +324,7 @@ internal class GenshinAbyssCardService : CardServiceBase<GenshinAbyssInformation
                         var battle = level.Battles![j];
                         var yOffset = offset + j * 200;
                         RosterImageBuilder.Draw(
-                            battle.Avatars!.Select(x => lookup[x.Id]),
+                            battle.Avatars!.Select(x => floorPortraits[x.Id].Avatar),
                             new RosterLayout(MaxSlots: 4),
                             new Point(795, yOffset),
                             (point, avatar) => avatar.DrawStyledAvatarImage(canvas, point));

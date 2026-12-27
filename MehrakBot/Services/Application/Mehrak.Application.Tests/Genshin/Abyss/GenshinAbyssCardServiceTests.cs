@@ -5,6 +5,8 @@ using Mehrak.Application.Genshin.Abyss;
 using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Services.Types;
 using Mehrak.Application.Tests.TestUtils;
+using Mehrak.Domain.Image;
+using Mehrak.Domain.Shared.Common;
 using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.Genshin.Types;
@@ -51,12 +53,7 @@ public class GenshinAbyssCardServiceTests
             await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Assets", "Genshin",
                 "TestAssets", testDataFileName.Replace("TestData", "GoldenImage").Replace(".json", ".jpg")));
 
-        var profile = GetTestUserGameData();
-
-        var cardContext = new BaseCardGenerationContext<GenshinAbyssInformation>(TestUserId, testData, profile);
-        cardContext.SetParameter("floor", 12);
-        cardContext.SetParameter("server", Server.Asia);
-        cardContext.SetParameter("constMap", GetConstMap());
+        var cardContext = CreateContext(testData);
 
         var stream =
             await m_Service.GetCardAsync(cardContext);
@@ -81,6 +78,89 @@ public class GenshinAbyssCardServiceTests
         Assert.That(bytes, Is.Not.Empty);
         using var goldenStream = new MemoryStream(goldenImage);
         Assert.That(memoryStream, IsImage.IdenticalTo(goldenStream));
+    }
+
+    [Test]
+    public async Task GetCardAsync_RevealRankOverlapsFloor_LoadsEachPortraitOnce()
+    {
+        var data = await LoadAbyssDataAsync();
+        var source = S3TestHelper.Instance.ImageRepository;
+        var shared = data.RevealRank![0];
+        var revealOnly = data.RevealRank[1];
+        var battles = data.Floors!.Single(x => x.Index == 12).Levels!.SelectMany(x => x.Battles).ToList();
+        Assert.That(battles.SelectMany(x => x.Avatars).Any(x => x.Id == shared.AvatarId), Is.True);
+        foreach (var battle in battles)
+            battle.Avatars.RemoveAll(x => x.Id == revealOnly.AvatarId);
+
+        var repository = new Mock<IImageRepository>(MockBehavior.Strict);
+        repository.Setup(x => x.DownloadFileToStreamAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string name, CancellationToken token) =>
+                source.DownloadFileToStreamAsync(name, token));
+        var service = new GenshinAbyssCardService(repository.Object,
+            Mock.Of<ILogger<GenshinAbyssCardService>>(), CardBenchmarkMetrics.Create());
+        await service.InitializeAsync();
+
+        await using var card = await service.GetCardAsync(CreateContext(data));
+
+        repository.Verify(x => x.DownloadFileToStreamAsync(shared.ToAvatarImageName(), It.IsAny<CancellationToken>()), Times.Once);
+        repository.Verify(x => x.DownloadFileToStreamAsync(revealOnly.ToAvatarImageName(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Test]
+    public async Task GetCardAsync_PortraitFails_DrainsSideLoadsAndReportsPortraitError()
+    {
+        var avatar = new AbyssAvatar { Id = 10000106, Icon = "" };
+        var rank = new AbyssRankAvatar { AvatarId = avatar.Id, AvatarIcon = "" };
+        var battle = new Battle { Avatars = [avatar] };
+        var data = new GenshinAbyssInformation
+        {
+            Floors = [new Floor { Index = 12, Levels = [new Level { Battles = [battle] }] }],
+            DamageRank = [rank],
+            DefeatRank = [rank],
+            TakeDamageRank = [rank],
+            EnergySkillRank = [rank],
+            NormalSkillRank = [rank],
+            RevealRank = [rank]
+        };
+        var portrait = avatar.ToImageName();
+        var side = rank.ToImageName();
+        var pending = new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var repository = new Mock<IImageRepository>(MockBehavior.Strict);
+        repository.Setup(x => x.DownloadFileToStreamAsync(portrait, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ImageNotFoundException(portrait));
+        repository.Setup(x => x.DownloadFileToStreamAsync(side, It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var service = new GenshinAbyssCardService(repository.Object,
+            Mock.Of<ILogger<GenshinAbyssCardService>>(), CardBenchmarkMetrics.Create());
+
+        var generation = service.GetCardAsync(CreateContext(data));
+        try
+        {
+            repository.Verify(x => x.DownloadFileToStreamAsync(side, It.IsAny<CancellationToken>()), Times.Once);
+            Assert.That(generation.IsCompleted, Is.False);
+        }
+        finally
+        {
+            pending.SetException(new ImageNotFoundException(side));
+        }
+
+        var error = await Assert.ThrowsAsync<ImageNotFoundException>(() => generation);
+        Assert.That(error.FileName, Is.EqualTo(portrait));
+    }
+
+    private static async Task<GenshinAbyssInformation> LoadAbyssDataAsync()
+    {
+        await using var stream = File.OpenRead(Path.Combine(TestDataPath, "Genshin", "Abyss_TestData_1.json"));
+        return (await JsonSerializer.DeserializeAsync<GenshinAbyssInformation>(stream))!;
+    }
+
+    private static BaseCardGenerationContext<GenshinAbyssInformation> CreateContext(GenshinAbyssInformation data)
+    {
+        var context = new BaseCardGenerationContext<GenshinAbyssInformation>(TestUserId, data, GetTestUserGameData());
+        context.SetParameter("floor", 12);
+        context.SetParameter("server", Server.Asia);
+        context.SetParameter("constMap", GetConstMap());
+        return context;
     }
 
     private static GameProfileDto GetTestUserGameData()
@@ -120,12 +200,7 @@ public class GenshinAbyssCardServiceTests
                 File.OpenRead(Path.Combine(TestDataPath, "Genshin", testDataFileName)));
         Assert.That(testData, Is.Not.Null, "Test data should not be null");
 
-        var profile = GetTestUserGameData();
-
-        var cardContext = new BaseCardGenerationContext<GenshinAbyssInformation>(TestUserId, testData, profile);
-        cardContext.SetParameter("floor", 12);
-        cardContext.SetParameter("server", Server.Asia);
-        cardContext.SetParameter("constMap", GetConstMap());
+        var cardContext = CreateContext(testData);
 
         await using var stream = await m_Service.GetCardAsync(cardContext);
 

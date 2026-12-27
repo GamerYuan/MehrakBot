@@ -123,48 +123,38 @@ internal class GenshinTheaterCardService : CardServiceBase<GenshinTheaterInforma
             .DistinctBy(x => x.AvatarId)
             .ToList();
 
-        var avatarTasks = avatarRoundItems.Select(async x =>
-        {
-            await using var stream = await ImageRepository.DownloadFileToStreamAsync(x.ToImageName(), cancellationToken);
-            var image = await Image.LoadAsync(stream, cancellationToken);
-            var avatar = new GenshinAvatar(x.AvatarId, x.Level, x.Rarity,
-                x.AvatarType == 1 ? constMap[x.AvatarId] : 0, image, x.AvatarType);
-            disposables.Add(avatar);
-            return avatar;
-        }).ToList();
-
-        var avatarImages = (await Task.WhenAll(avatarTasks))
-            .ToDictionary(x => x, x => x, GenshinAvatarIdComparer.Instance);
-
         var buffList = theaterData.Detail.RoundsData[0].SplendourBuff!.Buffs.ToList();
-
-        var buffTasks = buffList.Select(async x =>
-        {
-            var image = await LoadImageFromRepositoryAsync(x.ToImageName(), disposables, cancellationToken);
-            image.Mutate(ctx => ctx.Resize(50, 0));
-            return (x.Name, Image: image);
-        }).ToList();
-
-        var buffImages = (await Task.WhenAll(buffTasks))
-            .ToDictionary(x => x.Name, x => x.Image);
-
         ItRankAvatar[] fightStats =
         [
             theaterData.Detail.FightStatistic.MaxDamageAvatar,
             theaterData.Detail.FightStatistic.MaxTakeDamageAvatar, theaterData.Detail.FightStatistic.MaxDefeatAvatar
         ];
-
         var sideAvatarList = fightStats.DistinctBy(x => x.AvatarId).ToList();
 
-        var sideAvatarTasks = sideAvatarList.Select(async x =>
+        var avatars = Task.WhenAll(avatarRoundItems.Select(async x =>
+        {
+            var image = await LoadImageFromRepositoryAsync(x.ToImageName(), disposables, cancellationToken);
+            return new GenshinAvatar(x.AvatarId, x.Level, x.Rarity,
+                x.AvatarType == 1 ? constMap[x.AvatarId] : 0, image, x.AvatarType);
+        }));
+        var buffs = Task.WhenAll(buffList.Select(async x =>
+        {
+            var image = await LoadImageFromRepositoryAsync(x.ToImageName(), disposables, cancellationToken);
+            image.Mutate(ctx => ctx.Resize(50, 0));
+            return (x.Name, Image: image);
+        }));
+        var sideAvatars = Task.WhenAll(sideAvatarList.Select(async x =>
         {
             var image = await LoadImageFromRepositoryAsync(x.ToImageName(), disposables, cancellationToken);
             image.Mutate(ctx => ctx.Resize(100, 0));
             return (x.AvatarId, Image: image);
-        }).ToList();
+        }));
 
-        var sideAvatarImages = (await Task.WhenAll(sideAvatarTasks))
-            .ToDictionary(x => x.AvatarId, x => x.Image);
+        // Finish every load before disposing any images, then report failures in the original order.
+        await Task.WhenAll(avatars, buffs, sideAvatars).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        var avatarImages = (await avatars).ToDictionary(x => x.AvatarId);
+        var buffImages = (await buffs).ToDictionary(x => x.Name, x => x.Image);
+        var sideAvatarImages = (await sideAvatars).ToDictionary(x => x.AvatarId, x => x.Image);
 
         var maxRound = GetMaxRound(theaterData.Stat.DifficultyId);
         if (!m_PreparedBackgroundClones.Remove(background))
@@ -348,9 +338,6 @@ internal class GenshinTheaterCardService : CardServiceBase<GenshinTheaterInforma
                 var arcanaLeft = 2;
                 bool[] arcanaCleared = [false, false];
 
-                var alternateLookup =
-                    avatarImages.GetAlternateLookup<int>();
-
                 var roundsData = GetCleanedRoundsData(theaterData);
 
                 for (var i = 0; i < maxRound; i++)
@@ -423,7 +410,7 @@ internal class GenshinTheaterCardService : CardServiceBase<GenshinTheaterInforma
                     }
 
                     RosterImageBuilder.Draw(
-                        roundData.Avatars.Select(x => alternateLookup[x.AvatarId]),
+                        roundData.Avatars.Select(x => avatarImages[x.AvatarId]),
                         new RosterLayout(MaxSlots: 4),
                         new Point(xOffset, yOffset),
                         (point, avatar) => avatar.DrawStyledAvatarImage(canvas, point));

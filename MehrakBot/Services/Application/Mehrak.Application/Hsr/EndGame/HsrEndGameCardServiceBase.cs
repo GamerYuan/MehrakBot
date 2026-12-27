@@ -105,43 +105,57 @@ internal abstract class HsrEndGameCardServiceBase : CardServiceBase<HsrEndInform
             .DistinctBy(x => x.Id)
             .ToList();
 
-        var avatarImages = (await Task.WhenAll(avatarEntries.Select(async x =>
-        {
-            await using var stream = await ImageRepository.DownloadFileToStreamAsync(x.ToImageName(), cancellationToken);
-            var avatar = new HsrAvatar(x.Id, x.Level, x.Rarity, x.Rank, await Image.LoadAsync<Rgba32>(stream, cancellationToken));
-            disposables.Add(avatar);
-            return avatar;
-        }))).ToDictionary(x => x.AvatarId, x => x);
-
         var buffEntries = gameModeData.AllFloorDetail
             .SelectMany(x => new[] { x.Node1?.Buff, x.Node2?.Buff, x.Node3?.Buff })
             .OfType<HsrEndBuff>()
             .DistinctBy(x => x.Id)
             .ToList();
 
-        var buffImages = (await Task.WhenAll(buffEntries.Select(async x =>
+        var avatars = Task.WhenAll(avatarEntries.Select(async x =>
+        {
+            await using var stream = await ImageRepository.DownloadFileToStreamAsync(x.ToImageName(), cancellationToken);
+            var avatar = new HsrAvatar(x.Id, x.Level, x.Rarity, x.Rank, await Image.LoadAsync<Rgba32>(stream, cancellationToken));
+            disposables.Add(avatar);
+            return avatar;
+        }));
+        var buffs = Task.WhenAll(buffEntries.Select(async x =>
         {
             var image = await LoadImageFromRepositoryAsync<Rgba32>(x.ToImageName(), disposables, cancellationToken);
             return (x.Id, Image: image);
-        }))).ToDictionary(x => x.Id, x => x.Image);
+        }));
 
-        var floorDetails = GetFloorDetails(gameModeData);
-        var pairBlobHeights = Enumerable.Range(0, 2)
-            .Select(pairIndex => Math.Max(
-                GetBlobHeight(floorDetails[pairIndex * 2].Data),
-                GetBlobHeight(floorDetails[pairIndex * 2 + 1].Data)))
-            .ToArray();
-        var height = 250 + pairBlobHeights.Sum();
-
-        background.Mutate(ctx =>
+        List<(int FloorNumber, HsrEndFloorDetail? Data)> floorDetails;
+        int[] pairBlobHeights;
+        Dictionary<int, HsrAvatar> avatarImages;
+        Dictionary<int, Image<Rgba32>> buffImages;
+        try
         {
-            ctx.Resize(new ResizeOptions
+            floorDetails = GetFloorDetails(gameModeData);
+            pairBlobHeights = Enumerable.Range(0, 2)
+                .Select(pairIndex => Math.Max(
+                    GetBlobHeight(floorDetails[pairIndex * 2].Data),
+                    GetBlobHeight(floorDetails[pairIndex * 2 + 1].Data)))
+                .ToArray();
+            var height = 250 + pairBlobHeights.Sum();
+
+            background.Mutate(ctx => ctx.Resize(new ResizeOptions
             {
                 CenterCoordinates = new PointF(ctx.GetCurrentSize().Width / 2f, ctx.GetCurrentSize().Height / 2f),
                 Size = new Size(1950, height),
                 Mode = ResizeMode.Crop,
                 Sampler = KnownResamplers.Bicubic
-            });
+            }));
+        }
+        finally
+        {
+            // Drain both groups even if resize fails, then propagate errors in the original load order.
+            await Task.WhenAll(avatars, buffs).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            avatarImages = (await avatars).ToDictionary(x => x.AvatarId);
+            buffImages = (await buffs).ToDictionary(x => x.Id, x => x.Image);
+        }
+
+        background.Mutate(ctx =>
+        {
             var imageSize = ctx.GetCurrentSize();
 
             ctx.Paint(canvas =>

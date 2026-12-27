@@ -8,6 +8,34 @@ namespace Mehrak.Application.Hsr;
 
 internal static class HsrUtility
 {
+    private static readonly Dictionary<char, int> RomanMap = new()
+    {
+        { 'I', 1 },
+        { 'V', 5 },
+        { 'X', 10 },
+        { 'L', 50 },
+        { 'C', 100 },
+        { 'D', 500 },
+        { 'M', 1000 }
+    };
+
+    private static readonly Dictionary<int, string> RomanNumerals = new()
+    {
+        { 1000, "M" },
+        { 900, "CM" },
+        { 500, "D" },
+        { 400, "CD" },
+        { 100, "C" },
+        { 90, "XC" },
+        { 50, "L" },
+        { 40, "XL" },
+        { 10, "X" },
+        { 9, "IX" },
+        { 5, "V" },
+        { 4, "IV" },
+        { 1, "I" }
+    };
+
     public static int GetFloorNumber(string text)
     {
         var startIndex = text.LastIndexOf('(');
@@ -19,23 +47,12 @@ internal static class HsrUtility
 
         if (string.IsNullOrEmpty(roman)) return 0;
 
-        var romanMap = new Dictionary<char, int>
-        {
-            { 'I', 1 },
-            { 'V', 5 },
-            { 'X', 10 },
-            { 'L', 50 },
-            { 'C', 100 },
-            { 'D', 500 },
-            { 'M', 1000 }
-        };
-
         var total = 0;
         var prevValue = 0;
 
         for (var i = roman.Length - 1; i >= 0; i--)
         {
-            if (!romanMap.TryGetValue(roman[i], out var currentValue)) return 0; // Invalid character
+            if (!RomanMap.TryGetValue(roman[i], out var currentValue)) return 0; // Invalid character
 
             if (currentValue < prevValue)
                 total -= currentValue;
@@ -49,26 +66,9 @@ internal static class HsrUtility
 
     public static string GetRomanNumeral(int number)
     {
-        var romanNumerals = new Dictionary<int, string>
-        {
-            { 1000, "M" },
-            { 900, "CM" },
-            { 500, "D" },
-            { 400, "CD" },
-            { 100, "C" },
-            { 90, "XC" },
-            { 50, "L" },
-            { 40, "XL" },
-            { 10, "X" },
-            { 9, "IX" },
-            { 5, "V" },
-            { 4, "IV" },
-            { 1, "I" }
-        };
-
         var result = new StringBuilder();
 
-        foreach (var kvp in romanNumerals)
+        foreach (var kvp in RomanNumerals)
             while (number >= kvp.Key)
             {
                 result.Append(kvp.Value);
