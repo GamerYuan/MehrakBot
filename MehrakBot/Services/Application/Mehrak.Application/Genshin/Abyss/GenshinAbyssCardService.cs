@@ -76,32 +76,40 @@ internal class GenshinAbyssCardService : CardServiceBase<GenshinAbyssInformation
             .Concat(abyssData.NormalSkillRank!).Concat(abyssData.TakeDamageRank!).DistinctBy(x => x.AvatarId)
             .ToList();
 
-        // The request bag owns each image once. Floor and reveal entries only borrow it for drawing.
+        // Both groups draw the same stock portraits. Register each load before awaiting it.
+        var portraitLoads = new Dictionary<string, Task<Image>>(StringComparer.Ordinal);
+        Task<Image> LoadPortraitAsync(string name)
+        {
+            if (!portraitLoads.TryGetValue(name, out var load))
+            {
+                load = LoadImageFromRepositoryAsync(name, disposables, cancellationToken);
+                portraitLoads.Add(name, load);
+            }
+            return load;
+        }
+
         var portraits = Task.WhenAll(portraitAvatarItems.Select(async x =>
         {
-            var name = x.ToImageName();
-            var image = await LoadImageFromRepositoryAsync(name, disposables, cancellationToken);
-            return (Name: name, Avatar: new GenshinAvatar(x.Id, x.Level, x.Rarity, constMap[x.Id], image));
+            var image = await LoadPortraitAsync(x.ToImageName());
+            return new GenshinAvatar(x.Id, x.Level, x.Rarity, constMap[x.Id], image);
         }));
         var sides = Task.WhenAll(sideAvatarItems.Select(async x =>
             (x.AvatarId, Image: await LoadImageFromRepositoryAsync(x.ToImageName(), disposables, cancellationToken))));
 
-        // Drain both groups before disposal and preserve portrait-first failure reporting.
-        await Task.WhenAll(portraits, sides).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        var floorPortraits = (await portraits).ToDictionary(x => x.Avatar.AvatarId);
+        async Task<(GenshinAvatar GenshinAvatar, string Text)[]> LoadRevealRankAsync() =>
+            await Task.WhenAll(abyssData.RevealRank!.Select(async x =>
+            {
+                var image = await LoadPortraitAsync(x.ToAvatarImageName());
+                var avatar = new GenshinAvatar(x.AvatarId, 0, x.Rarity, constMap[x.AvatarId], image);
+                return (avatar, x.Value.ToString());
+            }));
+
+        var reveals = LoadRevealRankAsync();
+        // Drain every group before disposal and report errors in floor, side, reveal order.
+        await Task.WhenAll(portraits, sides, reveals).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        var floorPortraits = (await portraits).ToDictionary(x => x.AvatarId);
         var sideAvatarImages = (await sides).ToDictionary(x => x.AvatarId, x => x.Image);
-
-        var revealRankItems = await Task.WhenAll(abyssData.RevealRank!.Select(async x =>
-        {
-            var name = x.ToAvatarImageName();
-            var image = floorPortraits.TryGetValue(x.AvatarId, out var portrait) && portrait.Name == name
-                ? portrait.Avatar.AvatarImage
-                : await LoadImageFromRepositoryAsync(name, disposables, cancellationToken);
-            var avatar = new GenshinAvatar(x.AvatarId, 0, x.Rarity, constMap[x.AvatarId], image);
-            return (GenshinAvatar: avatar, Text: x.Value.ToString());
-        }));
-
-        var revealRankAvatars = revealRankItems.ToDictionary(x => x.GenshinAvatar, GenshinAvatarIdComparer.Instance);
+        var revealRankAvatars = (await reveals).ToDictionary(x => x.GenshinAvatar, GenshinAvatarIdComparer.Instance);
 
         var tzi = server.GetTimeZoneInfo();
 
@@ -324,7 +332,7 @@ internal class GenshinAbyssCardService : CardServiceBase<GenshinAbyssInformation
                         var battle = level.Battles![j];
                         var yOffset = offset + j * 200;
                         RosterImageBuilder.Draw(
-                            battle.Avatars!.Select(x => floorPortraits[x.Id].Avatar),
+                            battle.Avatars!.Select(x => floorPortraits[x.Id]),
                             new RosterLayout(MaxSlots: 4),
                             new Point(795, yOffset),
                             (point, avatar) => avatar.DrawStyledAvatarImage(canvas, point));

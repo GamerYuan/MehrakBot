@@ -106,11 +106,14 @@ public class GenshinAbyssCardServiceTests
         repository.Verify(x => x.DownloadFileToStreamAsync(revealOnly.ToAvatarImageName(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    [Test]
-    public async Task GetCardAsync_PortraitFails_DrainsSideLoadsAndReportsPortraitError()
+    [TestCase("floor")]
+    [TestCase("side")]
+    [TestCase("reveal")]
+    public async Task GetCardAsync_PortraitFails_DrainsAllLoadsAndReportsFloorPortraitError(string blockedLoad)
     {
         var avatar = new AbyssAvatar { Id = 10000106, Icon = "" };
         var rank = new AbyssRankAvatar { AvatarId = avatar.Id, AvatarIcon = "" };
+        var revealOnly = new AbyssRankAvatar { AvatarId = 10000107, AvatarIcon = "" };
         var battle = new Battle { Avatars = [avatar] };
         var data = new GenshinAbyssInformation
         {
@@ -120,28 +123,38 @@ public class GenshinAbyssCardServiceTests
             TakeDamageRank = [rank],
             EnergySkillRank = [rank],
             NormalSkillRank = [rank],
-            RevealRank = [rank]
+            RevealRank = [rank, revealOnly]
         };
         var portrait = avatar.ToImageName();
         var side = rank.ToImageName();
+        var reveal = revealOnly.ToAvatarImageName();
+        var blocked = blockedLoad switch
+        {
+            "floor" => portrait,
+            "side" => side,
+            "reveal" => reveal,
+            _ => throw new ArgumentOutOfRangeException(nameof(blockedLoad))
+        };
         var pending = new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);
         var repository = new Mock<IImageRepository>(MockBehavior.Strict);
-        repository.Setup(x => x.DownloadFileToStreamAsync(portrait, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new ImageNotFoundException(portrait));
-        repository.Setup(x => x.DownloadFileToStreamAsync(side, It.IsAny<CancellationToken>()))
-            .Returns(pending.Task);
+        repository.Setup(x => x.DownloadFileToStreamAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string name, CancellationToken _) => name == blocked
+                ? pending.Task
+                : Task.FromException<Stream>(new ImageNotFoundException(name)));
         var service = new GenshinAbyssCardService(repository.Object,
             Mock.Of<ILogger<GenshinAbyssCardService>>(), CardBenchmarkMetrics.Create());
 
         var generation = service.GetCardAsync(CreateContext(data));
         try
         {
+            repository.Verify(x => x.DownloadFileToStreamAsync(portrait, It.IsAny<CancellationToken>()), Times.Once);
+            repository.Verify(x => x.DownloadFileToStreamAsync(reveal, It.IsAny<CancellationToken>()), Times.Once);
             repository.Verify(x => x.DownloadFileToStreamAsync(side, It.IsAny<CancellationToken>()), Times.Once);
             Assert.That(generation.IsCompleted, Is.False);
         }
         finally
         {
-            pending.SetException(new ImageNotFoundException(side));
+            pending.SetException(new ImageNotFoundException(blocked));
         }
 
         var error = await Assert.ThrowsAsync<ImageNotFoundException>(() => generation);
