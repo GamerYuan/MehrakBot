@@ -356,6 +356,111 @@ public class HsrCharacterApplicationServiceTests
     }
 
     [Test]
+    public async Task ExecuteAsync_DistinctRelicSets_OverlapProbesAndStopAtFirstMissingSlotPerSet()
+    {
+        var mocks = SetupMocks();
+        var charList = await LoadTestDataAsync();
+        mocks.GameRoleApiMock.Setup(x => x.GetAsync(It.IsAny<GameRoleApiContext>()))
+            .ReturnsAsync(Result<GameProfileDto>.Success(CreateTestProfile()));
+        mocks.CharacterApiMock.Setup(x => x.GetAllCharactersAsync(It.IsAny<CharacterApiContext>()))
+            .ReturnsAsync(Result<IEnumerable<HsrBasicCharacterData>>.Success([charList]));
+        mocks.ImageUpdaterMock.Setup(x => x.UpdateImageAsync(It.IsAny<IImageData>(), It.IsAny<IImageProcessor>()))
+            .ReturnsAsync(true);
+        mocks.CardServiceMock.Setup(x => x.GetCardAsync(It.IsAny<ICardGenerationContext<HsrCharacterInformation>>()))
+            .ReturnsAsync(new MemoryStream());
+
+        var relicStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ornamentStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseOrnament = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRelic = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probes = new ConcurrentQueue<string>();
+        mocks.ImageRepositoryMock.Setup(x => x.FileExistsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string name, CancellationToken _) =>
+            {
+                if (!name.StartsWith("hsr/relic_", StringComparison.Ordinal)) return Task.FromResult(true);
+                probes.Enqueue(name);
+                if (name == "hsr/relic_1181.png")
+                {
+                    relicStarted.TrySetResult();
+                    return releaseRelic.Task;
+                }
+
+                if (name == "hsr/relic_3075.png")
+                {
+                    ornamentStarted.TrySetResult();
+                    return releaseOrnament.Task;
+                }
+
+                return Task.FromResult(false);
+            });
+
+        var wikiPages = new ConcurrentQueue<string>();
+        mocks.WikiApiMock.Setup(x => x.GetAsync(It.IsAny<WikiApiContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((WikiApiContext request, CancellationToken _) =>
+            {
+                if (request.Locale == WikiLocales.EN) wikiPages.Enqueue(request.EntryPage);
+                var page = new { name = request.EntryPage, modules = Array.Empty<object>() };
+                return Result<JsonNode>.Success(JsonSerializer.SerializeToNode(new { data = new { page } })!);
+            });
+
+        var context = CreateContext(1, 1ul, "test", ("character", "Trailblazer"), ("server", Server.Asia.ToString()));
+        var execution = mocks.Service.ExecuteAsync(context);
+        try
+        {
+            await Task.WhenAll(relicStarted.Task, ornamentStarted.Task).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.That(probes, Is.EquivalentTo(new[] { "hsr/relic_1181.png", "hsr/relic_3075.png" }));
+        }
+        finally
+        {
+            releaseOrnament.TrySetResult(false);
+            releaseRelic.TrySetResult(true);
+        }
+
+        var result = await execution;
+        Assert.That(result.IsSuccess, Is.True, result.Error?.Message);
+        Assert.That(probes.Last(), Is.EqualTo("hsr/relic_1182.png"));
+        Assert.That(probes, Has.Count.EqualTo(3));
+        Assert.That(wikiPages, Is.EqualTo(new[] { "1926", "143" }));
+        var sets = await mocks.RelicContext.HsrRelics.ToDictionaryAsync(x => x.SetId, x => x.SetName);
+        Assert.That(sets, Is.EqualTo(new Dictionary<int, string> { [118] = "1926", [307] = "143" }));
+    }
+
+    [Test]
+    public async Task ExecuteAsync_RelicProbeFails_WaitsForOrnamentAndPreservesFirstError()
+    {
+        var mocks = SetupMocks();
+        var charList = await LoadTestDataAsync();
+        mocks.GameRoleApiMock.Setup(x => x.GetAsync(It.IsAny<GameRoleApiContext>()))
+            .ReturnsAsync(Result<GameProfileDto>.Success(CreateTestProfile()));
+        mocks.CharacterApiMock.Setup(x => x.GetAllCharactersAsync(It.IsAny<CharacterApiContext>()))
+            .ReturnsAsync(Result<IEnumerable<HsrBasicCharacterData>>.Success([charList]));
+
+        var ornament = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        mocks.ImageRepositoryMock.Setup(x => x.FileExistsAsync("hsr/relic_1181.png"))
+            .ThrowsAsync(new OperationCanceledException());
+        mocks.ImageRepositoryMock.Setup(x => x.FileExistsAsync("hsr/relic_3075.png"))
+            .Callback(() => started.TrySetResult())
+            .Returns(ornament.Task);
+
+        var context = CreateContext(1, 1ul, "test", ("character", "Trailblazer"), ("server", Server.Asia.ToString()));
+        var execution = mocks.Service.ExecuteAsync(context);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.That(execution.IsCompleted, Is.False);
+        }
+        finally
+        {
+            ornament.SetException(new IOException("Ornament unavailable"));
+        }
+
+        var result = await execution.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.That(result.FailureReason, Is.EqualTo(CommandFailureReason.Timeout));
+        Assert.That(mocks.WikiApiMock.Invocations, Is.Empty);
+    }
+
+    [Test]
     public async Task ExecuteAsync_RelicImagesMissing_FetchesFromWikiAndAddsSetName()
     {
         var (service, characterApiMock, characterCacheMock, _, wikiApiMock, imageRepositoryMock, imageUpdaterMock, cardServiceMock,

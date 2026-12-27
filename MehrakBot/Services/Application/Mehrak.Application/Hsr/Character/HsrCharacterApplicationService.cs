@@ -198,27 +198,7 @@ public class HsrCharacterApplicationService : BaseAttachmentApplicationService
             return CharacterRenderResult.Generated(fileName);
         }
 
-        var uniqueRelicSet = await characterInfo.Relics.Concat(characterInfo.Ornaments)
-            .DistinctBy(x => x.GetSetId())
-            .ToAsyncEnumerable()
-            .Where(async (x, token) =>
-            {
-                int start = 1, end = 4;
-                if (x.Pos >= 5)
-                {
-                    start = 5;
-                    end = 6;
-                }
-
-                for (var i = start; i <= end; i++)
-                {
-                    if (relicWiki.ContainsKey(x.Id.ToString()) &&
-                        !await m_ImageRepository.FileExistsAsync(x.ToImageName(i), token))
-                        return true;
-                }
-
-                return false;
-            })
+        var uniqueRelicSet = await FindMissingRelicSetsAsync(characterInfo, relicWiki)
             .ToDictionaryAsync((x, token) => ValueTask.FromResult(x),
                 async (x, token) =>
                 {
@@ -419,6 +399,49 @@ public class HsrCharacterApplicationService : BaseAttachmentApplicationService
 
         return CharacterRenderResult.Generated(fileName);
     }
+
+    private async IAsyncEnumerable<Relic> FindMissingRelicSetsAsync(
+        HsrCharacterInformation character, Dictionary<string, string> relicWiki)
+    {
+        // Probe independent sets together, but keep wiki requests and database writes in equipment order.
+        var probes = new List<Task<Relic?>>();
+        try
+        {
+            foreach (var relic in character.Relics.Concat(character.Ornaments).DistinctBy(x => x.GetSetId()))
+            {
+                if (relicWiki.ContainsKey(relic.Id.ToString()))
+                    probes.Add(FindMissingSlotAsync(relic));
+            }
+
+            foreach (var probe in probes)
+            {
+                if (await probe is { } missing)
+                    yield return missing;
+            }
+        }
+        finally
+        {
+            // If an earlier probe or wiki lookup failed, observe later reads before leaving the scope.
+            foreach (Task probe in probes)
+            {
+                if (!probe.IsCompletedSuccessfully)
+                    await probe.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
+        }
+    }
+
+    private async Task<Relic?> FindMissingSlotAsync(Relic relic)
+    {
+        var (start, end) = relic.Pos >= 5 ? (5, 6) : (1, 4);
+        for (var slot = start; slot <= end; slot++)
+        {
+            if (!await m_ImageRepository.FileExistsAsync(relic.ToImageName(slot)))
+                return relic;
+        }
+
+        return null;
+    }
+
     private async Task AddSetName(int setId, string setName)
     {
         const int maxRetries = 3;
