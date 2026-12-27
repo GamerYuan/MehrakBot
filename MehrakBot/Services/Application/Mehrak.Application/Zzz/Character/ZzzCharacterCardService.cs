@@ -144,6 +144,9 @@ internal class ZzzCharacterCardService : CharacterCardServiceBase<ZzzFullAvatarD
         var weaponTask = character.Weapon != null
             ? LoadImageFromRepositoryAsync(character.Weapon.ToImageName(), disposables, cancellationToken)
             : Task.FromResult<Image>(null!);
+
+        // A suit's artwork is read-only. Keep slot data separate and load each image once per render.
+        var diskImages = new Dictionary<string, Task<Image<Rgba32>>>(StringComparer.Ordinal);
         Task<(DiskDrive? Data, Image<Rgba32>? Image)>[] diskTasks =
         [
             .. Enumerable.Range(1, 6).Select(async i =>
@@ -151,17 +154,25 @@ internal class ZzzCharacterCardService : CharacterCardServiceBase<ZzzFullAvatarD
                 var disk = character.Equip.FirstOrDefault(x => x.EquipmentType == i);
                 if (disk != null)
                 {
-                    var diskImage = await LoadImageFromRepositoryAsync<Rgba32>(disk.ToImageName(), disposables, cancellationToken);
-                    return (Data: disk, Image: diskImage);
+                    var key = disk.ToImageName();
+                    if (!diskImages.TryGetValue(key, out var load))
+                    {
+                        load = LoadImageFromRepositoryAsync<Rgba32>(key, disposables, cancellationToken);
+                        diskImages.Add(key, load);
+                    }
+                    return (Data: disk, Image: await load);
                 }
                 return (Data: (DiskDrive?)null, Image: (Image<Rgba32>?)null);
             })
         ];
 
+        var disks = Task.WhenAll(diskTasks);
+        // Drain all loads before disposal, preserving the original error priority.
+        await Task.WhenAll(weaponTask, disks).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         var accentColor = Color.ParseHex(character.VerticalPaintingColor);
 
         var weaponImage = await weaponTask;
-        (DiskDrive? Data, Image<Rgba32>? Image)[] diskSlots = [.. await Task.WhenAll(diskTasks)];
+        var diskSlots = await disks;
 
         background.Mutate(ctx =>
         {
