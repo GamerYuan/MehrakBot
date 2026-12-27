@@ -126,8 +126,8 @@ public class GenshinCharListCardService : CardServiceBase<IEnumerable<GenshinBas
             .ThenBy(x => x.Name)
             .ToList();
 
-        var avatarTasks = sortedCharData.Select(x =>
-            LoadImageFromRepositoryAsync(x.ToImageName(), disposables, cancellationToken)).ToList();
+        var avatarTasks = LoadRosterAvatars(
+            sortedCharData.Select(x => x.ToImageName()), disposables, cancellationToken);
 
         // Join both groups, including on failure, before the shared disposable bag is released.
         await Task.WhenAll(weaponTasks.Values.Concat(avatarTasks));

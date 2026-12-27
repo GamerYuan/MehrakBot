@@ -119,6 +119,10 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
 
             await RenderCardAsync(background, context, disposables, cancellationToken);
 
+            // Most card fixtures fit in 0.625 bytes per pixel. Larger JPEGs can still grow the stream.
+            const double EstimatedBytesPerPixel = 0.625;
+            const int MaxInitialCapacity = 3 * 1024 * 1024;
+            stream.Capacity = (int)Math.Min(MaxInitialCapacity, EstimatedBytesPerPixel * background.Width * background.Height);
             await background.SaveAsJpegAsync(stream, JpegEncoder, cancellationToken);
             stream.Position = 0;
 
@@ -160,6 +164,23 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
             return StaticBackground.CloneAs<Rgba32>();
         }
         return new Image<Rgba32>(1920, 1080);
+    }
+
+    // Roster tiles only draw their avatars. Share each load within this render, keeping one slot
+    // per character and using the full asset key so different outfits remain independent.
+    private protected Task<Image>[] LoadRosterAvatars(
+        IEnumerable<string> imageNames, DisposableBag disposables, CancellationToken cancellationToken)
+    {
+        var loads = new Dictionary<string, Task<Image>>(StringComparer.Ordinal);
+        return imageNames.Select(name =>
+        {
+            if (!loads.TryGetValue(name, out var image))
+            {
+                image = LoadImageFromRepositoryAsync(name, disposables, cancellationToken);
+                loads.Add(name, image);
+            }
+            return image;
+        }).ToArray();
     }
 
     protected async Task<Image> LoadImageFromRepositoryAsync(string imageName, DisposableBag disposable, CancellationToken cancellationToken = default)

@@ -1,4 +1,7 @@
-﻿using Mehrak.Application.Shared.Abstractions;
+﻿using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Services;
 using Mehrak.Domain.Character;
 using Mehrak.Domain.Character.Models;
@@ -24,6 +27,24 @@ public sealed class CardCacheFingerprintTests
             new { Floor = 12 });
 
         Assert.That(name, Is.EqualTo("40eaf20d4ec1153c8052a1eed4675b6de5425b869e0253c52f0859ac34e9040c.jpg"));
+    }
+
+    [Test]
+    public void CardName_MatchesLegacyHashAcrossMultipleJsonBuffers()
+    {
+        var profile = new GameProfileDto { GameUid = "uid_星", Nickname = "March 🌙", Level = 70 };
+        var data = Enumerable.Repeat("星穹列车 🚂", 8192).ToArray();
+        var inputs = new { Floor = 12 };
+        var fingerprint = new CardRenderFingerprint<string[]>(1, "hsr", "memory", "v1", profile.GameUid,
+            profile.Nickname, profile.Level, data, inputs);
+        var json = JsonSerializer.SerializeToUtf8Bytes(fingerprint);
+        Assert.That(json.Length, Is.GreaterThan(256 * 1024));
+        byte[] legacyBytes = [.. Encoding.UTF8.GetBytes(profile.GameUid + "_"), .. json];
+        var expected = $"{Convert.ToHexStringLower(SHA256.HashData(legacyBytes))}.jpg";
+
+        var name = TestAttachmentService.BuildName("hsr", "memory", "v1", data, profile, inputs);
+
+        Assert.That(name, Is.EqualTo(expected));
     }
 
     [TestCase(null, "fe1471e3a970d9a216fe512a3bd2f83105efa384b64dcc5648ad0d3bfdfd88eb.png")]

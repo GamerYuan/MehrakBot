@@ -137,8 +137,8 @@ internal class HsrCharListCardService : CardServiceBase<IEnumerable<HsrCharacter
             .DistinctBy(x => x.Id)
             .ToDictionary(x => x.Id, x => LoadWeaponImageAsync(x, disposables, cancellationToken));
         Task weapons = Task.WhenAll(weaponTasks.Values);
-        var avatars = Task.WhenAll(sortedCharData.Select(x =>
-            LoadImageFromRepositoryAsync(x.ToAvatarImageName(), disposables, cancellationToken)));
+        var avatars = Task.WhenAll(LoadRosterAvatars(
+            sortedCharData.Select(x => x.ToAvatarImageName()), disposables, cancellationToken));
 
         // Drain both groups before disposal, then propagate failures in the original weapon-first order.
         await Task.WhenAll(weapons, avatars).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);

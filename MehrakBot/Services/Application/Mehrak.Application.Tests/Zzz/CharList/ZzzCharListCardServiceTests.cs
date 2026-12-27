@@ -6,6 +6,7 @@ using Mehrak.Application.Shared.Services.Types;
 using Mehrak.Application.Tests.TestUtils;
 using Mehrak.Application.Zzz;
 using Mehrak.Application.Zzz.CharList;
+using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.Zzz.Types;
@@ -89,6 +90,51 @@ public class ZzzCharListCardServiceTests
         Assert.That(generatedImageBytes, Is.Not.Empty);
         using var goldenStream = new MemoryStream(goldenImage);
         Assert.That(memoryStream, IsImage.IdenticalTo(goldenStream), "Generated image should match the golden image");
+    }
+
+    [Test]
+    public async Task GetCardAsync_CancelledRoster_DistinguishesOutfitsAndDrainsBuddyLoad()
+    {
+        static ZzzBasicAvatarData Avatar(string url) => new()
+        {
+            Id = 1011, Name = "Test", FullName = "Test", CampName = "", Rarity = "S",
+            GroupIconPath = "", HollowIconPath = "", RoleSquareUrl = url, AwakenState = ""
+        };
+
+        var standard = Avatar("https://example.org/role_1011.png");
+        var outfit = Avatar("https://example.org/role_1011_3.png");
+        var buddy = new ZzzBuddyData { Id = 1, Name = "Test", Rarity = "S", BangbooSquareUrl = "" };
+        var context = new BaseCardGenerationContext<(IEnumerable<ZzzBasicAvatarData>, IEnumerable<ZzzBuddyData>)>(
+            TestUserId, ([standard, outfit, standard], [buddy]), GetTestUserGameData());
+
+        using var cancellation = new CancellationTokenSource();
+        var avatarLoad = new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var buddyLoad = new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var repository = new Mock<IImageRepository>(MockBehavior.Strict);
+        foreach (var avatar in new[] { standard, outfit })
+            repository.Setup(x => x.DownloadFileToStreamAsync(avatar.ToImageName(), cancellation.Token))
+                .Returns(avatarLoad.Task);
+        repository.Setup(x => x.DownloadFileToStreamAsync(buddy.ToImageName(), cancellation.Token))
+            .Returns(buddyLoad.Task);
+
+        var service = new ZzzCharListCardService(Metadata, repository.Object,
+            Mock.Of<ILogger<ZzzCharListCardService>>(), CardBenchmarkMetrics.Create());
+        var generation = service.GetCardAsync(context, cancellation.Token);
+        cancellation.Cancel();
+        avatarLoad.SetCanceled(cancellation.Token);
+        try
+        {
+            repository.Verify(x => x.DownloadFileToStreamAsync(standard.ToImageName(), cancellation.Token), Times.Once);
+            repository.Verify(x => x.DownloadFileToStreamAsync(outfit.ToImageName(), cancellation.Token), Times.Once);
+            repository.Verify(x => x.DownloadFileToStreamAsync(buddy.ToImageName(), cancellation.Token), Times.Once);
+            Assert.That(generation.IsCompleted, Is.False);
+        }
+        finally
+        {
+            buddyLoad.SetCanceled(cancellation.Token);
+        }
+
+        await Assert.CatchAsync<OperationCanceledException>(() => generation);
     }
 
     private static GameProfileDto GetTestUserGameData()

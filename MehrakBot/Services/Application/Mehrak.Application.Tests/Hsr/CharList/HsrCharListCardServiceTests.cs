@@ -86,7 +86,7 @@ public class HsrCharListCardServiceTests
     }
 
     [Test]
-    public async Task GetCardAsync_WeaponFails_WaitsForConcurrentAvatarAndReportsWeaponError()
+    public async Task GetCardAsync_WeaponFails_LoadsRepeatedAvatarOnceAndReportsWeaponError()
     {
         var data = JsonSerializer.Deserialize<HsrBasicCharacterData>(
             await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "TestData", "Hsr", "CharList_TestData_1.json")),
@@ -104,10 +104,11 @@ public class HsrCharListCardServiceTests
         var service = new HsrCharListCardService(repository.Object,
             Mock.Of<ILogger<HsrCharListCardService>>(), CardBenchmarkMetrics.Create());
         var context = new BaseCardGenerationContext<IEnumerable<HsrCharacterInformation>>(
-            TestUserId, [character], GetTestUserGameData());
+            TestUserId, [character, character], GetTestUserGameData());
         var generation = service.GetCardAsync(context);
         try
         {
+            repository.Verify(x => x.DownloadFileToStreamAsync(weaponName, It.IsAny<CancellationToken>()), Times.Once);
             repository.Verify(x => x.DownloadFileToStreamAsync(avatarName, It.IsAny<CancellationToken>()), Times.Once);
             Assert.That(generation.IsCompleted, Is.False);
         }
@@ -118,6 +119,37 @@ public class HsrCharListCardServiceTests
 
         var error = await Assert.ThrowsAsync<ImageNotFoundException>(() => generation);
         Assert.That(error.FileName, Is.EqualTo(weaponName));
+    }
+
+    [Test]
+    public async Task GetCardAsync_ConcurrentRosters_MatchEachUsersSequentialBytes()
+    {
+        await using var file = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "TestData", "Hsr",
+            "CharList_TestData_1.json"));
+        var roster = (await JsonSerializer.DeserializeAsync<HsrBasicCharacterData>(file, JsonOptions))!.AvatarList!;
+
+        async Task<byte[]> RenderAsync(int index)
+        {
+            var profile = new GameProfileDto { GameUid = (800000000 + index).ToString(), Nickname = TestNickName, Level = 60 };
+            var context = new BaseCardGenerationContext<IEnumerable<HsrCharacterInformation>>(
+                (ulong)index, roster, profile);
+            context.SetParameter("server", Server.Asia);
+
+            await using var card = await m_Service.GetCardAsync(context);
+            Assert.That(card.Position, Is.Zero);
+            using var bytes = new MemoryStream();
+            await card.CopyToAsync(bytes);
+            return bytes.ToArray();
+        }
+
+        var first = await RenderAsync(1);
+        var second = await RenderAsync(2);
+        Assert.That(first.AsSpan().SequenceEqual(second), Is.False);
+
+        var concurrent = await Task.WhenAll(RenderAsync(1), RenderAsync(2), RenderAsync(1), RenderAsync(2));
+        for (var i = 0; i < concurrent.Length; i++)
+            Assert.That(concurrent[i].AsSpan().SequenceEqual(i % 2 == 0 ? first : second), Is.True,
+                $"Roster {i} differed from its sequential render");
     }
 
     private static GameProfileDto GetTestUserGameData()

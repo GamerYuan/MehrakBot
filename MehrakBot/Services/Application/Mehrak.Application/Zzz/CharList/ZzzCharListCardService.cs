@@ -139,11 +139,11 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
             .ThenBy(x => x.Name)
             .ToList();
 
-        var charModuleTasks = sortedCharData.Select(async x =>
+        var avatarTasks = LoadRosterAvatars(
+            sortedCharData.Select(x => x.ToImageName()), disposables, cancellationToken);
+        var charModuleTasks = sortedCharData.Select(async (x, index) =>
         {
-            await using var stream = await ImageRepository.DownloadFileToStreamAsync(x.ToImageName(), cancellationToken);
-            var image = await Image.LoadAsync(stream, cancellationToken);
-            disposables.Add(image);
+            var image = await avatarTasks[index];
             var asset = m_Metadata.GetAttributeAsset(x.ElementType, x.SubElementType);
             return (x, new CharacterModuleData(
                 x.Name,
@@ -177,8 +177,12 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
                 Weapon: null);
         }).ToList();
 
-        var charModules = await Task.WhenAll(charModuleTasks);
-        var buddyModules = await Task.WhenAll(buddyModuleTasks);
+        var characters = Task.WhenAll(charModuleTasks);
+        var buddies = Task.WhenAll(buddyModuleTasks);
+        // Drain both groups before disposing images, preserving character-first error reporting.
+        await Task.WhenAll(characters, buddies).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        var charModules = await characters;
+        var buddyModules = await buddies;
 
         var layout = ImageUtility.CalculateSplitGridLayout(
             charModules.Length,

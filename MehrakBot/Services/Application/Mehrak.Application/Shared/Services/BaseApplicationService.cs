@@ -267,15 +267,9 @@ public abstract class BaseAttachmentApplicationService : BaseApplicationService
 
     protected static string GetFileName(string serializedData, string extension, string gameUid, string? extraData = null)
     {
-        return GetFileName(Encoding.UTF8.GetBytes(serializedData ?? string.Empty), extension, gameUid, extraData);
-    }
-
-    private static string GetFileName(ReadOnlySpan<byte> serializedData, string extension, string gameUid, string? extraData = null)
-    {
-        // Preserve the original separators without constructing a UTF-16 copy of the JSON.
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(Encoding.UTF8.GetBytes(gameUid + "_"));
-        hash.AppendData(serializedData);
+        hash.AppendData(Encoding.UTF8.GetBytes(serializedData ?? string.Empty));
         if (extraData != null)
             hash.AppendData(Encoding.UTF8.GetBytes("_" + extraData));
         return $"{Convert.ToHexStringLower(hash.GetHashAndReset())}.{extension}";
@@ -300,7 +294,13 @@ public abstract class BaseAttachmentApplicationService : BaseApplicationService
             Data: data,
             EffectiveInputs: effectiveInputs);
 
-        return GetFileName(JsonSerializer.SerializeToUtf8Bytes(fingerprint), "jpg", profile.GameUid);
+        // Hash the existing UID_JSON format without materializing the full payload on cache hits.
+        using var hash = SHA256.Create();
+        using var stream = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write);
+        stream.Write(Encoding.UTF8.GetBytes(profile.GameUid + "_"));
+        JsonSerializer.Serialize(stream, fingerprint);
+        stream.FlushFinalBlock();
+        return $"{Convert.ToHexStringLower(hash.Hash!)}.jpg";
     }
 
     protected async Task<bool> StoreAttachmentAsync(
