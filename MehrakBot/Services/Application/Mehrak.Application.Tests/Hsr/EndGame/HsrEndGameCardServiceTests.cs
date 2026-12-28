@@ -2,13 +2,18 @@
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Mehrak.Application.Hsr;
 using Mehrak.Application.Hsr.EndGame;
 using Mehrak.Application.Shared.Abstractions;
+using Mehrak.Application.Shared.Services;
 using Mehrak.Application.Shared.Services.Types;
 using Mehrak.Application.Tests.TestUtils;
+using Mehrak.Domain.Card;
+using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.Hsr.Types;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Moq;
 
@@ -39,6 +44,63 @@ public class HsrPureFictionCardServiceTests
             Mock.Of<ILogger<HsrPureFictionCardService>>(),
             CardBenchmarkMetrics.Create());
         await m_Service.InitializeAsync();
+    }
+
+    [OneTimeTearDown]
+    public void TearDown() => m_Service?.Dispose();
+
+    [Test]
+    public async Task ApplicationStartup_EndGameRenderersSurviveInitializationScope()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IImageRepository>(S3TestHelper.Instance.ImageRepository);
+        services.AddSingleton<IApplicationMetrics>(CardBenchmarkMetrics.Create());
+        services.AddHsrApplicationServices();
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        var initializer = new AsyncInitializationHostedService(provider,
+            Mock.Of<ILogger<AsyncInitializationHostedService>>());
+        await initializer.StartAsync(CancellationToken.None);
+
+        foreach (var (mode, file) in new[]
+        {
+            (HsrEndGameMode.PureFiction, "Pf_TestData_1.json"),
+            (HsrEndGameMode.ApocalypticShadow, "As_TestData_1.json")
+        })
+        {
+            var renderer = provider.GetRequiredKeyedService<ICardService<HsrEndInformation>>(mode);
+            var json = await File.ReadAllTextAsync(Path.Combine(TestDataPath, "Hsr", file));
+            var data = JsonSerializer.Deserialize<HsrEndInformation>(json, JsonOptions)!;
+            var context = new BaseCardGenerationContext<HsrEndInformation>(TestUserId, data, GetTestUserGameData());
+            context.SetParameter("server", Server.Asia);
+            using var card = await renderer.GetCardAsync(context);
+            Assert.That(card.Length, Is.GreaterThan(0));
+        }
+    }
+
+    [Test]
+    public async Task GetCardAsync_ConcurrentProfilesUseIndependentBackgrounds()
+    {
+        var json = await File.ReadAllTextAsync(Path.Combine(TestDataPath, "Hsr", "Pf_TestData_1.json"));
+        async Task<byte[]> RenderAsync(string nickname)
+        {
+            var data = JsonSerializer.Deserialize<HsrEndInformation>(json, JsonOptions)!;
+            var profile = new GameProfileDto { GameUid = TestUid, Nickname = nickname, Level = 70 };
+            var context = new BaseCardGenerationContext<HsrEndInformation>(TestUserId, data, profile);
+            context.SetParameter("server", Server.Asia);
+
+            await using var card = await m_Service.GetCardAsync(context);
+            return await System.Security.Cryptography.SHA256.HashDataAsync(card);
+        }
+
+        var first = await RenderAsync("First");
+        var second = await RenderAsync("Second");
+        Assert.That(first, Is.Not.EqualTo(second));
+
+        var cards = await Task.WhenAll(RenderAsync("Second"), RenderAsync("First"), RenderAsync("Second"));
+        Assert.That(cards[0], Is.EqualTo(second));
+        Assert.That(cards[1], Is.EqualTo(first));
+        Assert.That(cards[2], Is.EqualTo(second));
     }
 
     [Test]
@@ -151,6 +213,9 @@ public class HsrApocalypticShadowCardServiceTests
             CardBenchmarkMetrics.Create());
         await m_Service.InitializeAsync();
     }
+
+    [OneTimeTearDown]
+    public void TearDown() => m_Service?.Dispose();
 
     [Test]
     [TestCase("As_TestData_1.json")]

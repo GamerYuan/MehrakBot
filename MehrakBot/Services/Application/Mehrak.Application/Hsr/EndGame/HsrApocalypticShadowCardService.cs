@@ -45,6 +45,12 @@ internal class HsrApocalypticShadowCardService : HsrEndGameCardServiceBase
 
     protected override Image GetModeBackgroundImage() => m_AsBackground;
 
+    protected override void DisposeModeResources()
+    {
+        m_BossCheckmark?.Dispose();
+        base.DisposeModeResources();
+    }
+
     protected override string GetModeString() => "Apocalyptic Shadow";
 
     protected override List<(int FloorNumber, HsrEndFloorDetail? Data)> GetFloorDetails(
