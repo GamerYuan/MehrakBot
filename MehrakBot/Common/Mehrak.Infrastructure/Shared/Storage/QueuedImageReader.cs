@@ -52,7 +52,7 @@ public sealed class QueuedImageReader(IImageRepository repository, int maxConcur
             // and each caller gets its own cursor and disposal scope.
             if (stream is MemoryStream memory && memory.GetType() == typeof(MemoryStream) &&
                 memory.CanSeek && memory.Position == 0 && memory.TryGetBuffer(out var buffer))
-                pending.SetResult(buffer);
+                pending.TrySetResult(buffer);
             return stream;
         }
         finally
@@ -66,6 +66,14 @@ public sealed class QueuedImageReader(IImageRepository repository, int maxConcur
         try
         {
             return await repository.DownloadFileToStreamAsync(key, cancellationToken);
+        }
+        catch when (!limitFallbackDownloads)
+        {
+            // If the active read failed, let waiting callers retry independently now.
+            // The queued owner still fetches its own image and removes its entry.
+            if (m_Queued.TryGetValue(key, out var pending))
+                pending.TrySetResult(null);
+            throw;
         }
         finally
         {

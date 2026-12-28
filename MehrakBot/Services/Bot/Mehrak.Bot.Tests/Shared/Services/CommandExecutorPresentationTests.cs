@@ -365,25 +365,30 @@ public class CommandExecutorPresentationTests
         m_Storage.Verify(x => x.DownloadAsync(It.IsAny<string>(), default), Times.Never);
     }
 
-    [Test]
-    public async Task Notes_FailedQueuedReadAllowsIndependentFallbacks()
+    [TestCase(1)]
+    [TestCase(2)]
+    public async Task Notes_FailedReadAllowsIndependentFallbacks(int failedRead)
     {
         Return(Result.Success(BatteryNotes()));
         var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var bothRetrying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var reads = 0;
         m_Images.Setup(x => x.DownloadFileToStreamAsync("zzz/battery.png", default)).Returns(async () =>
         {
             var number = Interlocked.Increment(ref reads);
             if (number == 1)
                 await releaseFirst.Task;
-            if (number == 2)
+            if (number == failedRead)
                 throw new IOException("Icon not available");
-            if (number == 3)
-                await bothRetrying.Task.WaitAsync(TimeSpan.FromSeconds(5));
             if (number == 4)
-                bothRetrying.SetResult();
-            return new MemoryStream(Encoding.ASCII.GetBytes($"independent-{number}"));
+                allStarted.SetResult();
+            if (number > failedRead)
+                await allStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var stream = new MemoryStream();
+            stream.Write(Encoding.ASCII.GetBytes($"independent-{number}"));
+            stream.Position = 0;
+            return stream;
         });
 
         var commands = Enumerable.Range(0, 4).Select(_ => CreateExecutor().ExecuteAsync(1)).ToArray();
@@ -391,8 +396,11 @@ public class CommandExecutorPresentationTests
         await Task.WhenAll(commands).WaitAsync(TimeSpan.FromSeconds(10));
         Assert.That(reads, Is.EqualTo(4));
         Assert.That(m_Messages, Has.Count.EqualTo(4));
-        Assert.That(m_Messages.Count(message => message.Contains("independent-3")), Is.EqualTo(1));
-        Assert.That(m_Messages.Count(message => message.Contains("independent-4")), Is.EqualTo(1));
+        for (var i = 1; i <= 4; i++)
+            Assert.That(m_Messages.Count(message => message.Contains($"independent-{i}")), Is.EqualTo(i == failedRead ? 0 : 1));
+
+        await CreateExecutor().ExecuteAsync(1);
+        Assert.That(m_Messages.Last(), Does.Contain("independent-5"));
     }
 
     [Test]
