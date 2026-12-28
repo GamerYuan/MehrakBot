@@ -7,8 +7,9 @@ namespace Mehrak.Application.Hsr.Character;
 
 internal sealed class StockPanelCache
 {
-    // Keep at most two 3000 x 1200 RGBA panels (27.5 MiB) and reuse their storage on eviction.
-    private const int Capacity = 2;
+    // A single command can request four characters. Reuse buffers on eviction to retain
+    // at most four 3000 x 1200 RGBA panels (54.9 MiB per renderer).
+    private const int Capacity = 4;
     private readonly Queue<(PanelKey Key, Rgba32[] Pixels)> m_Panels = new(Capacity);
     private readonly Dictionary<PanelKey, TaskCompletionSource> m_Pending = [];
     private readonly Lock m_Lock = new();
