@@ -13,6 +13,7 @@ using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.User.Abstractions;
 using Mehrak.GameApi.Hsr.Types;
 using Mehrak.Infrastructure.Relic;
+using Mehrak.Infrastructure.Shared.Storage;
 using Microsoft.EntityFrameworkCore;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
@@ -53,6 +54,7 @@ public class HsrCharacterCardService : CharacterCardServiceBase<HsrCharacterInfo
             LoadFonts("Assets/Fonts/hsr.ttf", titleSize: 64, normalSize: 40, mediumSize: 36, smallSize: 28))
     {
         m_ScopeFactory = scopeFactory;
+        ArtworkReader = new QueuedImageReader(imageRepository, maxConcurrency: 32);
     }
 
     public override async Task LoadStaticResourcesAsync(CancellationToken cancellationToken = default)

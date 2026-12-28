@@ -9,6 +9,7 @@ using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Common;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.User.Abstractions;
+using Mehrak.Infrastructure.Shared.Storage;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
@@ -71,6 +72,9 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
     private readonly string m_CardTypeName;
 
     protected Image<Rgba32>? StaticBackground;
+
+    // Only repository artwork uses the queue. Every decode still owns a separate mutable image.
+    private protected QueuedImageReader? ArtworkReader { get; init; }
 
     protected static readonly DrawingOptions ClipOptions = new();
 
@@ -171,9 +175,12 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
         return new Image<Rgba32>(1920, 1080);
     }
 
+    private Task<Stream> OpenArtworkAsync(string name, CancellationToken cancellationToken) =>
+        ArtworkReader?.OpenAsync(name, cancellationToken) ?? ImageRepository.DownloadFileToStreamAsync(name, cancellationToken);
+
     protected async Task<Image> LoadImageFromRepositoryAsync(string imageName, DisposableBag disposable, CancellationToken cancellationToken = default)
     {
-        await using var stream = await ImageRepository.DownloadFileToStreamAsync(imageName, cancellationToken);
+        await using var stream = await OpenArtworkAsync(imageName, cancellationToken);
         var image = await Image.LoadAsync(stream, cancellationToken);
         disposable.Add(image);
         return image;
@@ -182,7 +189,7 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
     protected async Task<Image<T>> LoadImageFromRepositoryAsync<T>(string imageName, DisposableBag disposable, CancellationToken cancellationToken = default)
         where T : unmanaged, IPixel<T>
     {
-        await using var stream = await ImageRepository.DownloadFileToStreamAsync(imageName, cancellationToken);
+        await using var stream = await OpenArtworkAsync(imageName, cancellationToken);
         var image = await Image.LoadAsync<T>(stream, cancellationToken);
         disposable.Add(image);
         return image;

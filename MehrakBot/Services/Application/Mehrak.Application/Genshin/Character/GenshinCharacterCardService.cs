@@ -16,6 +16,7 @@ using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.Shared.Utility;
 using Mehrak.Domain.User.Abstractions;
 using Mehrak.GameApi.Genshin.Types;
+using Mehrak.Infrastructure.Shared.Storage;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
@@ -54,7 +55,9 @@ internal class GenshinCharacterCardService : CharacterCardServiceBase<GenshinCha
             logger,
             metrics,
             LoadFonts("Assets/Fonts/genshin.ttf", titleSize: 64, normalSize: 40, mediumSize: 32, smallSize: 28))
-    { }
+    {
+        ArtworkReader = new QueuedImageReader(imageRepository, maxConcurrency: 16);
+    }
 
     public override async Task LoadStaticResourcesAsync(CancellationToken cancellationToken = default)
     {
