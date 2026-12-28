@@ -76,6 +76,14 @@ public class HsrPureFictionCardServiceTests
             using var card = await renderer.GetCardAsync(context);
             Assert.That(card.Length, Is.GreaterThan(0));
         }
+
+        var memory = provider.GetRequiredService<ICardService<HsrMemoryInformation>>();
+        var memoryJson = await File.ReadAllTextAsync(Path.Combine(TestDataPath, "Hsr", "Moc_TestData_1.json"));
+        var memoryData = JsonSerializer.Deserialize<HsrMemoryInformation>(memoryJson, JsonOptions)!;
+        var memoryContext = new BaseCardGenerationContext<HsrMemoryInformation>(TestUserId, memoryData, GetTestUserGameData());
+        memoryContext.SetParameter("server", Server.Asia);
+        using var memoryCard = await memory.GetCardAsync(memoryContext);
+        Assert.That(memoryCard.Length, Is.GreaterThan(0));
     }
 
     [Test]

@@ -19,8 +19,21 @@ using SixLabors.ImageSharp.Processing;
 
 namespace Mehrak.Application.Hsr.Memory;
 
-internal class HsrMemoryCardService : CardServiceBase<HsrMemoryInformation>
+internal class HsrMemoryCardService : CardServiceBase<HsrMemoryInformation>, IDisposable
 {
+    private const int CardWidth = 1550;
+    private const int RowCount = 6;
+    private const int FixedHeight = 210 + 20 * RowCount;
+    private const int QuickHeight = 180;
+    private const int RegularHeight = 500;
+    private const int TierceHeight = 730;
+    private const int RegularClearHeight = FixedHeight + 4 * QuickHeight + 2 * RegularHeight;
+    private const int TierceClearHeight = RegularClearHeight + TierceHeight - RegularHeight;
+
+    private readonly Dictionary<int, Image<Rgba32>> m_PreparedBackgrounds = [];
+    private readonly Lock m_BackgroundLock = new();
+    private bool m_Disposed;
+
     private Image m_StarLit = null!;
     private Image m_StarUnlit = null!;
     private Image m_CycleIcon = null!;
@@ -62,17 +75,102 @@ internal class HsrMemoryCardService : CardServiceBase<HsrMemoryInformation>
         m_CycleIcon = await Image.LoadAsync(cycleStream, cancellationToken);
         m_ExtraStar = await Image.LoadAsync(extraStarStream, cancellationToken);
 
-        StaticBackground = await Image.LoadAsync<Rgba32>(bgStream, cancellationToken);
-        StaticBackground.Mutate(ctx =>
+        var background = await Image.LoadAsync<Rgba32>(bgStream, cancellationToken);
+        try
         {
-            ctx.Brightness(0.5f);
-            ctx.GaussianBlur(5);
+            background.Mutate(ctx =>
+            {
+                ctx.Brightness(0.5f);
+                ctx.GaussianBlur(5);
+            });
+            lock (m_BackgroundLock)
+            {
+                ObjectDisposedException.ThrowIf(m_Disposed, this);
+                DisposeBackgrounds();
+                StaticBackground = background;
+            }
+        }
+        catch
+        {
+            background.Dispose();
+            throw;
+        }
+    }
+
+    protected override Image<Rgba32> CreateBackground(ICardGenerationContext<HsrMemoryInformation> context)
+    {
+        var floors = context.Data.AllFloorDetail;
+        // Invalid records still go through the normal render path and its error handling.
+        var height = floors == null || floors.Exists(f => f?.Name == null) ? 0 : GetLayout(floors).Height;
+        lock (m_BackgroundLock)
+        {
+            ObjectDisposedException.ThrowIf(m_Disposed, this);
+            if (height is not (RegularClearHeight or TierceClearHeight))
+                return StaticBackground!.CloneAs<Rgba32>();
+
+            // Only keep the two four-quick-row layouts, at most 25.6 MiB per singleton.
+            if (!m_PreparedBackgrounds.TryGetValue(height, out var prepared))
+            {
+                prepared = StaticBackground!.Clone(ctx => ResizeBackground(ctx, height));
+                m_PreparedBackgrounds.Add(height, prepared);
+            }
+
+            return prepared.CloneAs<Rgba32>();
+        }
+    }
+
+    private static void ResizeBackground(IImageProcessingContext ctx, int height)
+    {
+        ctx.Resize(new ResizeOptions
+        {
+            CenterCoordinates = new PointF(ctx.GetCurrentSize().Width / 2f, ctx.GetCurrentSize().Height / 2f),
+            Size = new Size(CardWidth, height),
+            Mode = ResizeMode.Crop,
+            Sampler = KnownResamplers.Bicubic
         });
     }
 
-    protected override Image<Rgba32> CreateBackground()
+    private static (FloorDetail?[] Floors, int[] RowHeights, int Height) GetLayout(List<FloorDetail> records)
     {
-        return StaticBackground!.CloneAs<Rgba32>();
+        var floors = new FloorDetail?[RowCount * 2];
+        var rowHeights = new int[RowCount];
+        // Each floor uses the first matching record, even when the API returns duplicates.
+        var remaining = floors.Length;
+        foreach (var floor in records)
+        {
+            var index = HsrUtility.GetFloorNumber(floor.Name) - 1;
+            if ((uint)index >= floors.Length || floors[index] != null) continue;
+            floors[index] = floor;
+            if (--remaining == 0) break;
+        }
+
+        for (var i = 0; i < rowHeights.Length; i++)
+            rowHeights[i] = Math.Max(GetBlobHeight(floors[i * 2]), GetBlobHeight(floors[i * 2 + 1]));
+
+        return (floors, rowHeights, FixedHeight + rowHeights.Sum());
+    }
+
+    private void DisposeBackgrounds()
+    {
+        foreach (var prepared in m_PreparedBackgrounds.Values)
+            prepared.Dispose();
+        m_PreparedBackgrounds.Clear();
+        StaticBackground?.Dispose();
+    }
+
+    public void Dispose()
+    {
+        lock (m_BackgroundLock)
+        {
+            if (m_Disposed)
+                return;
+            m_Disposed = true;
+            DisposeBackgrounds();
+            m_StarLit?.Dispose();
+            m_StarUnlit?.Dispose();
+            m_CycleIcon?.Dispose();
+            m_ExtraStar?.Dispose();
+        }
     }
 
     public override async Task RenderCardAsync(
@@ -95,32 +193,14 @@ internal class HsrMemoryCardService : CardServiceBase<HsrMemoryInformation>
             return new HsrAvatar(x.Id, x.Level, x.Rarity, x.Rank, image);
         }));
 
-        var floorDetails = new FloorDetail?[12];
-        var pairBlobHeights = new int[floorDetails.Length / 2];
+        FloorDetail?[] floorDetails;
+        int[] pairBlobHeights;
         Dictionary<int, HsrAvatar> avatarImages;
         try
         {
-            // Each floor uses the first matching record, even when the API returns duplicates.
-            var remaining = floorDetails.Length;
-            foreach (var floor in memoryData.AllFloorDetail!)
-            {
-                var index = HsrUtility.GetFloorNumber(floor.Name) - 1;
-                if ((uint)index >= floorDetails.Length || floorDetails[index] != null) continue;
-                floorDetails[index] = floor;
-                if (--remaining == 0) break;
-            }
-
-            for (var i = 0; i < pairBlobHeights.Length; i++)
-                pairBlobHeights[i] = Math.Max(GetBlobHeight(floorDetails[i * 2]), GetBlobHeight(floorDetails[i * 2 + 1]));
-
-            var height = 210 + 20 * pairBlobHeights.Length + pairBlobHeights.Sum();
-            background.Mutate(ctx => ctx.Resize(new ResizeOptions
-            {
-                CenterCoordinates = new PointF(ctx.GetCurrentSize().Width / 2f, ctx.GetCurrentSize().Height / 2f),
-                Size = new Size(1550, height),
-                Mode = ResizeMode.Crop,
-                Sampler = KnownResamplers.Bicubic
-            }));
+            (floorDetails, pairBlobHeights, var height) = GetLayout(memoryData.AllFloorDetail!);
+            if (background.Width != CardWidth || background.Height != height)
+                background.Mutate(ctx => ResizeBackground(ctx, height));
         }
         finally
         {
@@ -329,8 +409,8 @@ internal class HsrMemoryCardService : CardServiceBase<HsrMemoryInformation>
 
     private static int GetBlobHeight(FloorDetail? floor)
     {
-        if (floor == null || floor.IsFast) return 180;
-        if (floor.IsTierce) return 730;
-        return 500;
+        if (floor == null || floor.IsFast) return QuickHeight;
+        if (floor.IsTierce) return TierceHeight;
+        return RegularHeight;
     }
 }

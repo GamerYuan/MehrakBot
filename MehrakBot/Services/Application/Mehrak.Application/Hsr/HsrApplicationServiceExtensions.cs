@@ -34,7 +34,7 @@ internal static class HsrApplicationServiceExtensions
         services.AddKeyedTransient<IApplicationService, HsrEndGameApplicationService>(CommandName.Hsr.ApocalypticShadow);
 
         services.AddKeyedSingleton<ICardService<HsrEndInformation>, HsrPureFictionCardService>(HsrEndGameMode.PureFiction);
-        // Both disposable renderers must survive the hosted service's initialization scope.
+        // Disposable renderers must survive the hosted service's initialization scope.
         services.AddSingleton<IAsyncInitializable>(sp =>
             (HsrPureFictionCardService)sp.GetRequiredKeyedService<ICardService<HsrEndInformation>>(HsrEndGameMode.PureFiction));
 
@@ -44,7 +44,8 @@ internal static class HsrApplicationServiceExtensions
 
         services.AddKeyedTransient<IApplicationService, HsrMemoryApplicationService>(CommandName.Hsr.Memory);
         services.AddSingleton<ICardService<HsrMemoryInformation>, HsrMemoryCardService>();
-        services.RegisterAsyncInitializableFor<ICardService<HsrMemoryInformation>, HsrMemoryCardService>();
+        services.AddSingleton<IAsyncInitializable>(sp =>
+            (HsrMemoryCardService)sp.GetRequiredService<ICardService<HsrMemoryInformation>>());
 
         services.AddKeyedTransient<IApplicationService, HsrAnomalyApplicationService>(CommandName.Hsr.Anomaly);
         services.AddSingleton<ICardService<HsrAnomalyInformation>, HsrAnomalyCardService>();
