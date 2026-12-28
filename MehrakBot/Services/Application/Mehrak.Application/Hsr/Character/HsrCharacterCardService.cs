@@ -29,6 +29,7 @@ namespace Mehrak.Application.Hsr.Character;
 public class HsrCharacterCardService : CharacterCardServiceBase<HsrCharacterInformation>
 {
     private readonly IServiceScopeFactory m_ScopeFactory;
+    private readonly StockPanelCache m_StockPanels = new();
     private Dictionary<int, Image> m_StatImages = null!;
     private Dictionary<int, Image> m_DimmedStatImages = null!;
     private Image<Rgba32>[] m_RelicTemplateImages = new Image<Rgba32>[7];
@@ -113,10 +114,13 @@ public class HsrCharacterCardService : CharacterCardServiceBase<HsrCharacterInfo
         using var scope = m_ScopeFactory.CreateScope();
         var relicContext = scope.ServiceProvider.GetRequiredService<RelicDbContext>();
 
-        Image characterPortrait = await LoadPortraitAsync(context,
-            () => LoadImageFromRepositoryAsync<Rgba32>(
-                characterInformation.ToImageName(), disposables, cancellationToken),
-            disposables, cancellationToken);
+        var usingStockPortrait = false;
+        var characterPortrait = await LoadPortraitAsync(context, () =>
+        {
+            usingStockPortrait = true;
+            return LoadImageFromRepositoryAsync<Rgba32>(
+                characterInformation.ToImageName(), disposables, cancellationToken);
+        }, disposables, cancellationToken);
 
         var equipImageTask = characterInformation.Equip == null
             ? LoadImageFromRepositoryAsync<Rgba32>(FileNameFormat.Hsr.LightconeTemplateName, disposables, cancellationToken)
@@ -233,13 +237,17 @@ public class HsrCharacterCardService : CharacterCardServiceBase<HsrCharacterInfo
         ExceptionDispatchInfo? backgroundError = null;
         try
         {
-            background.Mutate(ctx =>
+            var offsetX = context.PortraitConfig?.OffsetX ?? 0;
+            var offsetY = context.PortraitConfig?.OffsetY ?? 0;
+            if (usingStockPortrait && characterPortrait is Image<Rgba32> stock)
+                await m_StockPanels.DrawAsync(background, stock, new Point(offsetX, offsetY), DrawPanel);
+            else
+                DrawPanel();
+
+            void DrawPanel() => background.Mutate(ctx =>
             {
                 ctx.Paint(canvas =>
                 {
-                    var offsetX = context.PortraitConfig?.OffsetX ?? 0;
-                    var offsetY = context.PortraitConfig?.OffsetY ?? 0;
-
                     canvas.DrawImage(characterPortrait, characterPortrait.Bounds,
                         new RectangleF(400 - characterPortrait.Width / 2 + offsetX, 700 - characterPortrait.Height / 2 + offsetY,
                             characterPortrait.Width, characterPortrait.Height),
