@@ -7,7 +7,6 @@ using Mehrak.Bot.Shared.Abstractions;
 using Mehrak.Bot.Shared.Modules;
 using Mehrak.Domain.Cache;
 using Mehrak.Domain.Shared.Services;
-using Mehrak.Domain.User.Models;
 using Mehrak.Infrastructure.Shared;
 using Mehrak.Infrastructure.User;
 using Mehrak.Infrastructure.User.Extensions;
@@ -62,20 +61,7 @@ public class AuthenticationMiddlewareService : IAuthenticationMiddlewareService
         using var scope = m_ServiceScopeFactory.CreateScope();
         var userContext = scope.ServiceProvider.GetRequiredService<UserDbContext>();
 
-        var user = await userContext.Users
-            .AsNoTracking()
-            .Where(u => u.Id == (long)request.Context.Interaction.User.Id)
-            .Select(u => new UserDto()
-            {
-                Id = (ulong)u.Id,
-                Profiles = u.Profiles.Where(x => x.ProfileId == request.ProfileId).Select(p => new UserProfileDto()
-                {
-                    Id = p.Id,
-                    ProfileId = p.ProfileId,
-                    LtUid = (ulong)p.LtUid,
-                    LToken = p.LToken
-                }).ToList()
-            }).FirstOrDefaultAsync();
+        var user = await userContext.GetAuthenticationUserAsync((long)request.Context.Interaction.User.Id, request.ProfileId);
 
         if (user == null)
         {

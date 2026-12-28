@@ -206,6 +206,34 @@ public class PostgreSqlUserProfileConcurrencyTests
     }
 
     [Test]
+    public async Task GetAuthenticationUserAsync_DistinguishesMissingUsersAndProfilesAndReadsCurrentCredentials()
+    {
+        await using var reader = CreateContext();
+        await using var writer = CreateContext();
+        var profile = await writer.UserProfiles.SingleAsync(p => p.LtUid == 222);
+
+        Assert.That(await reader.GetAuthenticationUserAsync(200, 2), Is.Null);
+        var missing = await reader.GetAuthenticationUserAsync(100, 4);
+        Assert.That(missing, Is.Not.Null);
+        Assert.That(missing.Profiles, Is.Empty);
+
+        var user = await reader.GetAuthenticationUserAsync(100, 2);
+        Assert.That(user, Is.Not.Null);
+        Assert.That(user.Id, Is.EqualTo(100UL));
+        var selected = user.Profiles!.Single();
+        Assert.That(selected.Id, Is.EqualTo(profile.Id));
+        Assert.That(selected.ProfileId, Is.EqualTo(2));
+        Assert.That(selected.LtUid, Is.EqualTo(222UL));
+        Assert.That(selected.LToken, Is.EqualTo("cipher-two"));
+
+        profile.LToken = "rotated-cipher";
+        await writer.SaveChangesAsync();
+        var refreshed = await reader.GetAuthenticationUserAsync(100, 2);
+        Assert.That(refreshed!.Profiles!.Single().LToken, Is.EqualTo("rotated-cipher"));
+        Assert.That(reader.ChangeTracker.Entries(), Is.Empty);
+    }
+
+    [Test]
     public async Task GetGameUidAsync_ScopesStoredValueByUserAccountGameAndRegion()
     {
         await using var context = CreateContext();
@@ -288,6 +316,8 @@ public class PostgreSqlUserProfileConcurrencyTests
         sqlite.Users.Add(user);
         await sqlite.SaveChangesAsync();
 
+        Assert.That((await postgres.GetAuthenticationUserAsync(100, 2))!.Profiles, Is.Not.Empty);
+        Assert.That((await sqlite.GetAuthenticationUserAsync(100, 2))!.Profiles, Is.Empty);
         Assert.That(await postgres.GetGameUidAsync(100, 111, Game.Genshin, "Asia"), Is.Null);
         Assert.That(await sqlite.GetGameUidAsync(100, 111, Game.Genshin, "Asia"), Is.EqualTo("00123"));
         Assert.That(await sqlite.GetLastUsedRegionAsync(profileId, Game.Genshin), Is.EqualTo("Asia"));
