@@ -15,6 +15,25 @@ public sealed class AttachmentStorageServiceTests
 {
     private static readonly string ValidFileName = $"{new string('a', 64)}.jpg";
 
+    [TestCase(64, "", true)]
+    [TestCase(64, ".", true)]
+    [TestCase(64, ".jpg", true)]
+    [TestCase(64, ".图_2..thumb-jpg", true)]
+    [TestCase(63, ".png", false)]
+    [TestCase(65, ".png", false)]
+    [TestCase(63, "g.png", false)]
+    [TestCase(64, "_thumb.png", false)]
+    [TestCase(64, ".a/b", false)]
+    [TestCase(64, @".a\b", false)]
+    [TestCase(64, ".a b", false)]
+    public void IsValidStorageFileName_ChecksHexPrefixAndOptionalSuffix(int length, string suffix, bool expected)
+    {
+        var service = CreateService(Mock.Of<IAmazonS3>());
+        var name = new string('F', length) + suffix;
+
+        Assert.That(service.IsValidStorageFileName(name), Is.EqualTo(expected));
+    }
+
     [TestCase(0L)]
     [TestCase(2L)]
     [TestCase(5L)]
