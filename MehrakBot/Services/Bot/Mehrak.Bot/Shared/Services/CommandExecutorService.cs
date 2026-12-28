@@ -1,18 +1,21 @@
 ﻿#region
 
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Mehrak.Bot.Shared.Abstractions;
 using Mehrak.Bot.Shared.Extensions;
 using Mehrak.Bot.Shared.Models;
 using Mehrak.Domain.Command.Models;
 using Mehrak.Domain.Image;
-using Mehrak.Domain.Protobuf;
 using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.Shared.Services;
+using Mehrak.Infrastructure.Shared.Storage;
 using Mehrak.Infrastructure.User;
 using Microsoft.Extensions.Logging;
 using NetCord;
 using NetCord.Rest;
 using NetCord.Services;
+using ApplicationService = Mehrak.Domain.Protobuf.ApplicationService;
 
 #endregion
 
@@ -32,6 +35,10 @@ public interface ICommandExecutorService
 internal class CommandExecutorService : CommandExecutorServiceBase
 {
     private const int MaxConcurrentDownloads = 5;
+
+    // The presenter supplies a fixed set of icon keys. Unrelated icons never wait for each other.
+    private static readonly ConditionalWeakTable<IImageRepository, ConcurrentDictionary<string, QueuedImageReader>>
+        IconReaders = new();
 
     private readonly IAttachmentStorageService m_AttachmentService;
     private readonly IImageRepository m_ImageRepository;
@@ -119,15 +126,16 @@ internal class CommandExecutorService : CommandExecutorServiceBase
                     var message = presentation.ToMessage();
 
                     var attachments = presentation.Attachments.ToArray();
+                    var isNotes = commandResult.Outcome is GenshinNotesOutcome or HsrNotesOutcome or ZzzNotesOutcome;
                     streams = new Stream?[attachments.Length];
                     if (attachments.Length == 1)
-                        streams[0] = await DownloadAsync(attachments[0]);
+                        streams[0] = await DownloadAsync(attachments[0], isNotes);
                     else if (attachments.Length > 1)
                     {
                         // Keep ownership by index even when another download fails.
                         await Parallel.ForAsync(0, attachments.Length,
                             new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentDownloads },
-                            async (i, _) => streams[i] = await DownloadAsync(attachments[i]));
+                            async (i, _) => streams[i] = await DownloadAsync(attachments[i], isNotes));
                     }
 
                     for (var i = 0; i < attachments.Length; i++)
@@ -205,7 +213,7 @@ internal class CommandExecutorService : CommandExecutorServiceBase
         }
     }
 
-    private async Task<Stream?> DownloadAsync(IPresentationAttachment attachment)
+    private async Task<Stream?> DownloadAsync(IPresentationAttachment attachment, bool isNotes)
     {
         var key = attachment.StorageFileName ?? attachment.FileName;
         if (attachment.SourceType != Domain.Command.Models.AttachmentSourceType.ImageStorage)
@@ -213,7 +221,13 @@ internal class CommandExecutorService : CommandExecutorServiceBase
 
         try
         {
-            return await m_ImageRepository.DownloadFileToStreamAsync(key);
+            if (!isNotes)
+                return await m_ImageRepository.DownloadFileToStreamAsync(key);
+
+            var readers = IconReaders.GetOrCreateValue(m_ImageRepository);
+            var reader = readers.GetOrAdd(key, static (_, repo) =>
+                new QueuedImageReader(repo, maxConcurrency: 1, limitFallbackDownloads: false), m_ImageRepository);
+            return await reader.OpenAsync(key);
         }
         catch (Exception ex)
         {

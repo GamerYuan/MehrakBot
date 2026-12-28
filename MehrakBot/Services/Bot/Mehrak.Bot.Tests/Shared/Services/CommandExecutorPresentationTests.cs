@@ -57,8 +57,11 @@ public class CommandExecutorPresentationTests
                 if (request.Content?.Headers.ContentType?.MediaType == "multipart/form-data")
                     Assert.That(m_Streams.Select(x => x.IsDisposed), Is.All.False, "Streams must stay alive until the card send completes");
                 var body = request.Content == null ? "" : await request.Content.ReadAsStringAsync(ct);
-                m_Messages.Add(body);
-                m_Requests.Add((request.Method, request.RequestUri!.AbsolutePath));
+                lock (m_Messages)
+                {
+                    m_Messages.Add(body);
+                    m_Requests.Add((request.Method, request.RequestUri!.AbsolutePath));
+                }
                 if (m_ThrowOnCardSend && body.Contains("remove_card", StringComparison.Ordinal))
                     throw new HttpRequestException("Synthetic Discord send failure");
                 return new HttpResponseMessage
@@ -314,6 +317,82 @@ public class CommandExecutorPresentationTests
         Assert.That(m_Messages, Has.Count.EqualTo(1));
         Assert.That(Flags(m_Messages[0]), Is.EqualTo(MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral));
         Assert.That(m_Messages[0], Does.Not.Contain("remove_card").And.Not.Contain("Command Execution Completed"));
+    }
+
+    private CommandExecutorService CreateExecutor() => new(m_Scope.ServiceProvider.GetRequiredService<UserDbContext>(),
+        m_Auth.Object, m_Metrics.Object, m_Application.Object, m_Storage.Object, m_Images.Object,
+        NullLogger<CommandExecutorService>.Instance)
+    {
+        Context = m_Executor.Context, CommandName = "test", ValidateServer = false, IsResponseEphemeral = true
+    };
+
+    private static ZzzNotesOutcome BatteryNotes() => new("uid", DateTimeOffset.FromUnixTimeSeconds(1760000000),
+        new(240, 240, null), new(100, 100, null), ScratchCardOutcome.Completed, VideoStoreOutcome.Open, null, null,
+        null, TempleAdventureOutcome.Completed, TempleCraftingOutcome.Craftable, TempleSalesOutcome.Selling);
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ImageReads_OnlyQueuedNotesShareADownload(bool notes)
+    {
+        CommandOutcome outcome = notes ? BatteryNotes()
+            : RosterOutcome.Card(Game.ZenlessZoneZero, "uid", StorageReference.Image("zzz/battery.png"));
+        Return(Result.Success(outcome));
+
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        m_Images.Setup(x => x.DownloadFileToStreamAsync("zzz/battery.png", default)).Returns(async () =>
+        {
+            var number = Interlocked.Increment(ref reads);
+            await release.Task;
+            var stream = new MemoryStream();
+            stream.Write(Encoding.ASCII.GetBytes($"icon-bytes-{number}"));
+            stream.Position = 0;
+            return stream;
+        });
+
+        // The first GET has started. Only the two still waiting for a notes icon may share a result.
+        var commands = Enumerable.Range(0, 3).Select(_ => CreateExecutor().ExecuteAsync(1)).ToArray();
+        var started = Volatile.Read(ref reads);
+        release.SetResult();
+        await Task.WhenAll(commands).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.That(started, Is.EqualTo(notes ? 1 : 3));
+        Assert.That(reads, Is.EqualTo(notes ? 2 : 3));
+        Assert.That(m_Messages, Has.Count.EqualTo(3));
+        Assert.That(m_Messages.Count(message => message.Contains("icon-bytes-2")), Is.EqualTo(notes ? 2 : 1));
+
+        await CreateExecutor().ExecuteAsync(1);
+        Assert.That(m_Messages.Last(), Does.Contain(notes ? "icon-bytes-3" : "icon-bytes-4"));
+        m_Storage.Verify(x => x.DownloadAsync(It.IsAny<string>(), default), Times.Never);
+    }
+
+    [Test]
+    public async Task Notes_FailedQueuedReadAllowsIndependentFallbacks()
+    {
+        Return(Result.Success(BatteryNotes()));
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bothRetrying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        m_Images.Setup(x => x.DownloadFileToStreamAsync("zzz/battery.png", default)).Returns(async () =>
+        {
+            var number = Interlocked.Increment(ref reads);
+            if (number == 1)
+                await releaseFirst.Task;
+            if (number == 2)
+                throw new IOException("Icon not available");
+            if (number == 3)
+                await bothRetrying.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (number == 4)
+                bothRetrying.SetResult();
+            return new MemoryStream(Encoding.ASCII.GetBytes($"independent-{number}"));
+        });
+
+        var commands = Enumerable.Range(0, 4).Select(_ => CreateExecutor().ExecuteAsync(1)).ToArray();
+        releaseFirst.SetResult();
+        await Task.WhenAll(commands).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.That(reads, Is.EqualTo(4));
+        Assert.That(m_Messages, Has.Count.EqualTo(4));
+        Assert.That(m_Messages.Count(message => message.Contains("independent-3")), Is.EqualTo(1));
+        Assert.That(m_Messages.Count(message => message.Contains("independent-4")), Is.EqualTo(1));
     }
 
     [Test]
