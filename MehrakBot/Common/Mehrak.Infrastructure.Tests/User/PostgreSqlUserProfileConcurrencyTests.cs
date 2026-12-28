@@ -269,6 +269,32 @@ public class PostgreSqlUserProfileConcurrencyTests
     }
 
     [Test]
+    public async Task ProfileReads_UseTheCallingContextsModel()
+    {
+        await using var postgres = CreateContext();
+        var profileId = (await ReadProfileAsync()).Id;
+        await using var sqlite = new UserDbContext(new DbContextOptionsBuilder<UserDbContext>()
+            .UseSqlite("Data Source=:memory:")
+            .Options);
+        await sqlite.Database.OpenConnectionAsync();
+        await sqlite.Database.EnsureCreatedAsync();
+
+        var user = CreateUser();
+        var profile = user.Profiles.Single(p => p.LtUid == 111);
+        user.Profiles = [profile];
+        profile.Id = profileId;
+        profile.GameUids.Add(new ProfileGameUid { Game = Game.Genshin, Region = "Asia", GameUid = "00123" });
+        profile.LastUsedRegions.Add(new ProfileRegion { Game = Game.Genshin, Region = "Asia" });
+        sqlite.Users.Add(user);
+        await sqlite.SaveChangesAsync();
+
+        Assert.That(await postgres.GetGameUidAsync(100, 111, Game.Genshin, "Asia"), Is.Null);
+        Assert.That(await sqlite.GetGameUidAsync(100, 111, Game.Genshin, "Asia"), Is.EqualTo("00123"));
+        Assert.That(await sqlite.GetLastUsedRegionAsync(profileId, Game.Genshin), Is.EqualTo("Asia"));
+        Assert.That(await postgres.GetLastUsedRegionAsync(profileId, Game.Genshin), Is.Null);
+    }
+
+    [Test]
     public async Task ProfileReads_HonorCancellation()
     {
         await using var context = CreateContext();
