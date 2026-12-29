@@ -8,6 +8,7 @@ using Mehrak.Domain.Image;
 using Mehrak.Domain.Image.Models;
 using Mehrak.Domain.User.Abstractions;
 using Mehrak.GameApi.Hsr.Types;
+using Mehrak.Infrastructure.Shared.Storage;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
@@ -49,6 +50,7 @@ internal class HsrMemoryCardService : CardServiceBase<HsrMemoryInformation>, IDi
             metrics,
             LoadFonts("Assets/Fonts/hsr.ttf", 40f, 28f, smallSize: 20f))
     {
+        ArtworkReader = new QueuedImageReader(imageRepository, maxConcurrency: 12);
     }
 
     public override async Task LoadStaticResourcesAsync(CancellationToken cancellationToken = default)
