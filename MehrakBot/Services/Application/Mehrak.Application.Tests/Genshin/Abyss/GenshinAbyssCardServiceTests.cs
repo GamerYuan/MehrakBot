@@ -106,6 +106,33 @@ public class GenshinAbyssCardServiceTests
         repository.Verify(x => x.DownloadFileToStreamAsync(revealOnly.ToAvatarImageName(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Test]
+    public async Task GetCardAsync_QueuedArtworkFailures_RetryEachRequestIndependently()
+    {
+        var context = CreateContext(await LoadAbyssDataAsync());
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var repository = new Mock<IImageRepository>(MockBehavior.Strict);
+        repository.Setup(x => x.DownloadFileToStreamAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string name, CancellationToken token) =>
+            {
+                await release.Task.WaitAsync(token);
+                throw new ImageNotFoundException(name);
+            });
+        var service = new GenshinAbyssCardService(repository.Object,
+            Mock.Of<ILogger<GenshinAbyssCardService>>(), CardBenchmarkMetrics.Create());
+
+        var renders = Enumerable.Range(0, 4).Select(_ => service.GetCardAsync(context)).ToArray();
+        var activeReads = repository.Invocations.Count;
+        release.SetResult();
+        foreach (var render in renders)
+            await Assert.ThrowsAsync<ImageNotFoundException>(() => render.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.That(activeReads, Is.EqualTo(16));
+        var readsByKey = repository.Invocations.GroupBy(call => (string)call.Arguments[0]!);
+        foreach (var reads in readsByKey)
+            Assert.That(reads.Count(), Is.EqualTo(renders.Length), reads.Key);
+    }
+
     [TestCase("floor")]
     [TestCase("side")]
     [TestCase("reveal")]
