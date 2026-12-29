@@ -186,7 +186,7 @@ internal abstract class HsrEndGameCardServiceBase : CardServiceBase<HsrEndInform
 
         var avatars = Task.WhenAll(avatarEntries.Select(async x =>
         {
-            await using var stream = await ImageRepository.DownloadFileToStreamAsync(x.ToImageName(), cancellationToken);
+            await using var stream = await OpenArtworkAsync(x.ToImageName(), cancellationToken);
             var avatar = new HsrAvatar(x.Id, x.Level, x.Rarity, x.Rank, await Image.LoadAsync<Rgba32>(stream, cancellationToken));
             disposables.Add(avatar);
             return avatar;
