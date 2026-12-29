@@ -8,6 +8,7 @@ using Mehrak.Domain.Image;
 using Mehrak.Domain.Image.Models;
 using Mehrak.Domain.User.Abstractions;
 using Mehrak.GameApi.Zzz.Types;
+using Mehrak.Infrastructure.Shared.Storage;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
@@ -46,6 +47,7 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
             metrics,
             LoadFonts("Assets/Fonts/zzz.ttf", titleSize: 40, normalSize: 28, smallSize: 20))
     {
+        ArtworkReader = new QueuedImageReader(imageRepository, maxConcurrency: 24);
     }
 
     public override async Task LoadStaticResourcesAsync(CancellationToken cancellationToken = default)
@@ -116,7 +118,7 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
             .DistinctBy(x => x.Id)
             .Select(async x =>
             {
-                await using var stream = await ImageRepository.DownloadFileToStreamAsync(x.ToImageName(), cancellationToken);
+                await using var stream = await OpenArtworkAsync(x.ToImageName(), cancellationToken);
                 var image = await Image.LoadAsync(stream, cancellationToken);
                 ZzzAvatar avatar = new(x.Id, x.Level, x.Rarity[0], x.Rank, image);
                 disposables.Add(avatar);
@@ -129,7 +131,7 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
             .DistinctBy(x => x!.Id)
             .Select(async x =>
             {
-                await using var stream = await ImageRepository.DownloadFileToStreamAsync(x!.ToImageName(), cancellationToken);
+                await using var stream = await OpenArtworkAsync(x!.ToImageName(), cancellationToken);
                 var image = await Image.LoadAsync(stream, cancellationToken);
                 disposables.Add(image);
                 image.Mutate(ctx => ctx.Transform(new AffineTransformBuilder().AppendTranslation(new PointF(-45, 0))));

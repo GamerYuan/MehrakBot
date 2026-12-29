@@ -175,7 +175,7 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
         return new Image<Rgba32>(1920, 1080);
     }
 
-    private Task<Stream> OpenArtworkAsync(string name, CancellationToken cancellationToken) =>
+    private protected Task<Stream> OpenArtworkAsync(string name, CancellationToken cancellationToken) =>
         ArtworkReader?.OpenAsync(name, cancellationToken) ?? ImageRepository.DownloadFileToStreamAsync(name, cancellationToken);
 
     protected async Task<Image> LoadImageFromRepositoryAsync(string imageName, DisposableBag disposable, CancellationToken cancellationToken = default)

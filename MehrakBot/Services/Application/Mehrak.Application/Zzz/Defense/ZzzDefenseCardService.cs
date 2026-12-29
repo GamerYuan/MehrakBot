@@ -12,6 +12,7 @@ using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.Shared.Utility;
 using Mehrak.Domain.User.Abstractions;
 using Mehrak.GameApi.Zzz.Types;
+using Mehrak.Infrastructure.Shared.Storage;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
@@ -50,6 +51,7 @@ internal class ZzzDefenseCardService : CardServiceBase<ZzzDefenseDataV2>
             metrics,
             LoadFonts("Assets/Fonts/zzz.ttf", titleSize: 40, normalSize: 28, smallSize: 20, tinySize: 18))
     {
+        ArtworkReader = new QueuedImageReader(imageRepository, maxConcurrency: 16);
     }
 
     public override async Task LoadStaticResourcesAsync(CancellationToken cancellationToken = default)
@@ -122,7 +124,7 @@ internal class ZzzDefenseCardService : CardServiceBase<ZzzDefenseDataV2>
             .DistinctBy(x => x.Id)
             .Select(async x =>
             {
-                await using var stream = await ImageRepository.DownloadFileToStreamAsync(x.ToImageName(), cancellationToken);
+                await using var stream = await OpenArtworkAsync(x.ToImageName(), cancellationToken);
                 var avatar = new ZzzAvatar(x.Id, x.Level, x.Rarity[0], x.Rank, await Image.LoadAsync(stream, cancellationToken));
                 disposables.Add(avatar);
                 return avatar;
