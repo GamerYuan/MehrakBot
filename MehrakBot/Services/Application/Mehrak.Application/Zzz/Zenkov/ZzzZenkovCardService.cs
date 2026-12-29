@@ -18,7 +18,8 @@ internal sealed class ZzzZenkovCardService(
     ILogger<ZzzZenkovCardService> logger,
     IApplicationMetrics metrics)
     : CardServiceBase<ZenkovCardData>("Zzz Enigma of the Labyrinth", imageRepository, logger, metrics,
-        LoadFonts("Assets/Fonts/zzz.ttf", titleSize: 48, normalSize: 34, mediumSize: 25, smallSize: 21, tinySize: 17))
+        LoadFonts("Assets/Fonts/zzz.ttf", titleSize: 48, normalSize: 34, mediumSize: 25, smallSize: 21, tinySize: 17),
+        maxArtworkDownloads: 16)
 {
     private const int Width = 1280;
     private const int Margin = 32;

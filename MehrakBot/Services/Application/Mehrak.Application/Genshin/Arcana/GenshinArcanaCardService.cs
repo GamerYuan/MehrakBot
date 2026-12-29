@@ -50,7 +50,8 @@ public class GenshinArcanaCardService : CardServiceBase<GenshinTarotCardState>, 
             logger,
             metrics,
             LoadFonts("Assets/Fonts/genshin.ttf", titleSize: 74, normalSize: 40, mediumSize: 34,
-                smallSize: 26, tinySize: 24))
+                smallSize: 26, tinySize: 24),
+            maxArtworkDownloads: 24)
     {
     }
 

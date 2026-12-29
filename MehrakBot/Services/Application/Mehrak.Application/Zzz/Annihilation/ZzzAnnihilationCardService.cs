@@ -19,7 +19,8 @@ internal sealed class ZzzAnnihilationCardService(
     ILogger<ZzzAnnihilationCardService> logger,
     IApplicationMetrics metrics)
     : CardServiceBase<ZzzAnnihilationData>("Zzz Annihilation", imageRepository, logger, metrics,
-        LoadFonts("Assets/Fonts/zzz.ttf", titleSize: 38, normalSize: 32, mediumSize: 26, smallSize: 21, tinySize: 16))
+        LoadFonts("Assets/Fonts/zzz.ttf", titleSize: 38, normalSize: 32, mediumSize: 26, smallSize: 21, tinySize: 16),
+        maxArtworkDownloads: 20)
 {
     private const int Width = 1200;
     private const int RosterLeft = 480;

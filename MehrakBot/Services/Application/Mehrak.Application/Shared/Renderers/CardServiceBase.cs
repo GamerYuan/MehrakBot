@@ -92,6 +92,18 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
         Fonts = fonts;
     }
 
+    private protected CardServiceBase(
+        string cardTypeName,
+        IImageRepository imageRepository,
+        ILogger logger,
+        IApplicationMetrics metrics,
+        FontDefinitions fonts,
+        int maxArtworkDownloads)
+        : this(cardTypeName, imageRepository, logger, metrics, fonts)
+    {
+        ArtworkReader = new QueuedImageReader(imageRepository, maxArtworkDownloads);
+    }
+
     public abstract Task LoadStaticResourcesAsync(CancellationToken cancellationToken = default);
 
     public abstract Task RenderCardAsync(
