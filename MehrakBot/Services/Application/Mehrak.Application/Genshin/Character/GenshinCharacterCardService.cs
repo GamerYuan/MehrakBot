@@ -216,7 +216,11 @@ internal class GenshinCharacterCardService : CharacterCardServiceBase<GenshinCha
             {
                 canvas.Fill(Brushes.Solid(backgroundColor), new Rectangle(0, 0, background.Width, background.Height));
 
-                _ = canvas.SaveLayer(new GraphicsOptions { ColorBlendingMode = PixelColorBlendingMode.Overlay });
+                // Only the texture uses overlay blending. Restore normal blending before drawing the portrait.
+                _ = canvas.Save(new DrawingOptions
+                {
+                    GraphicsOptions = new GraphicsOptions { ColorBlendingMode = PixelColorBlendingMode.Overlay }
+                });
                 canvas.DrawImage(m_OverlayImage, m_OverlayImage.Bounds,
                     new RectangleF(0, 0, background.Width, background.Height), KnownResamplers.Bicubic);
                 canvas.Restore();
@@ -228,10 +232,7 @@ internal class GenshinCharacterCardService : CharacterCardServiceBase<GenshinCha
                     100 + (1080 - characterPortrait.Height) / 2 + offsetY,
                     characterPortrait.Width,
                     characterPortrait.Height);
-                _ = LayerBoundsUtility.SaveLayer(canvas,
-                    LayerBoundsUtility.Inflate(portraitDestination, LayerBoundsUtility.AntialiasingFringe));
                 canvas.DrawImage(characterPortrait, characterPortrait.Bounds, portraitDestination, KnownResamplers.Bicubic);
-                canvas.Restore();
             }));
         }
         catch (Exception ex)
