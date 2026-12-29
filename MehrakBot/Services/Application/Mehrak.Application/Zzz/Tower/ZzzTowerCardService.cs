@@ -37,7 +37,8 @@ public class ZzzTowerCardService : CardServiceBase<ZzzTowerData>
             imageRepository,
             logger,
             metrics,
-            LoadFonts("Assets/Fonts/zzz.ttf", 48f, 28f, null, null))
+            LoadFonts("Assets/Fonts/zzz.ttf", 48f, 28f, null, null),
+            maxArtworkDownloads: 16)
     {
         m_DisplayScoreOptions = new RichTextOptions(Fonts.Title)
         {
