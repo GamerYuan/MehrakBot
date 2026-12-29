@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Mehrak.Application.Genshin;
 using Mehrak.Application.Services.Genshin.Theater;
 using Mehrak.Application.Shared.Abstractions;
+using Mehrak.Application.Shared.Renderers;
 using Mehrak.Application.Shared.Services;
 using Mehrak.Application.Shared.Services.Types;
 using Mehrak.Application.Tests.TestUtils;
@@ -246,6 +247,38 @@ public class GenshinTheaterCardServiceTests
             foreach (var stream in streams)
                 await stream.DisposeAsync();
         }
+    }
+
+    [Test]
+    public async Task RenderCardAsync_CancellationDrainsActiveAndQueuedArtworkReads()
+    {
+        var context = await CreateContextAsync("Theater_TestData_10.json");
+        var repository = new Mock<IImageRepository>(MockBehavior.Strict);
+        repository.Setup(x => x.DownloadFileToStreamAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string _, CancellationToken token) =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return Stream.Null;
+            });
+        using var service = new GenshinTheaterCardService(repository.Object,
+            Mock.Of<ILogger<GenshinTheaterCardService>>(), CardBenchmarkMetrics.Create());
+        using var cancellation = new CancellationTokenSource();
+
+        async Task RenderAsync()
+        {
+            using var background = new Image<Rgba32>(1, 1);
+            using var disposables = new DisposableBag();
+            await service.RenderCardAsync(background, context, disposables, cancellation.Token);
+        }
+
+        // Six requests for eight images each fill the queue and leave readers waiting on shared keys.
+        var renders = Enumerable.Range(0, 6).Select(_ => RenderAsync()).ToArray();
+        var activeReads = repository.Invocations.Count;
+        await cancellation.CancelAsync();
+        foreach (var render in renders)
+            await Assert.CatchAsync<OperationCanceledException>(() => render.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.That(activeReads, Is.EqualTo(32));
     }
 
     [Test]
