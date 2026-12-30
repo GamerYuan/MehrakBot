@@ -93,6 +93,33 @@ public class ZzzCharListCardServiceTests
     }
 
     [Test]
+    public async Task GetCardAsync_SinglePassRoster_MatchesMaterializedRoster()
+    {
+        var characters = JsonSerializer.Deserialize<ZzzBasicAvatarResponse>(
+            await File.ReadAllTextAsync(Path.Combine(TestDataPath, "CharList_TestData_1.json")))!.AvatarList;
+        var buddies = JsonSerializer.Deserialize<ZzzBuddyResponse>(
+            await File.ReadAllTextAsync(Path.Combine(TestDataPath, "BangbooList_TestData_1.json")))!.List;
+
+        async Task<byte[]> RenderAsync(IEnumerable<ZzzBasicAvatarData> avatars, IEnumerable<ZzzBuddyData> bangboo)
+        {
+            var context = new BaseCardGenerationContext<(IEnumerable<ZzzBasicAvatarData>, IEnumerable<ZzzBuddyData>)>(
+                TestUserId, (avatars, bangboo), GetTestUserGameData());
+            await using var card = await m_Service.GetCardAsync(context);
+            return await System.Security.Cryptography.SHA256.HashDataAsync(card);
+        }
+
+        static IEnumerable<T> Drain<T>(Queue<T> items)
+        {
+            while (items.TryDequeue(out var item)) yield return item;
+        }
+
+        var expected = await RenderAsync(characters, buddies);
+        var actual = await RenderAsync(Drain(new Queue<ZzzBasicAvatarData>(characters)),
+            Drain(new Queue<ZzzBuddyData>(buddies)));
+        Assert.That(actual, Is.EqualTo(expected));
+    }
+
+    [Test]
     public async Task GetCardAsync_CancelledRoster_DistinguishesOutfitsAndDrainsBuddyLoad()
     {
         static ZzzBasicAvatarData Avatar(string url) => new()
@@ -105,7 +132,7 @@ public class ZzzCharListCardServiceTests
         var outfit = Avatar("https://example.org/role_1011_3.png");
         var buddy = new ZzzBuddyData { Id = 1, Name = "Test", Rarity = "S", BangbooSquareUrl = "" };
         var context = new BaseCardGenerationContext<(IEnumerable<ZzzBasicAvatarData>, IEnumerable<ZzzBuddyData>)>(
-            TestUserId, ([standard, outfit, standard], [buddy]), GetTestUserGameData());
+            TestUserId, ([standard, outfit, standard], [buddy, buddy]), GetTestUserGameData());
 
         using var cancellation = new CancellationTokenSource();
         var avatarLoad = new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -106,6 +106,24 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
         return new Image<Rgba32>(1, 1);
     }
 
+    protected override Image<Rgba32> CreateBackground(
+        ICardGenerationContext<(IEnumerable<ZzzBasicAvatarData>, IEnumerable<ZzzBuddyData>)> context)
+    {
+        var (characters, buddies) = context.Data;
+        if (!characters.TryGetNonEnumeratedCount(out var characterCount) ||
+            !buddies.TryGetNonEnumeratedCount(out var buddyCount) ||
+            (characterCount == 0 && buddyCount == 0))
+            return CreateBackground();
+
+        var layout = CalculateLayout(characterCount, buddyCount);
+        return new Image<Rgba32>(layout.OutputWidth, layout.OutputHeight + 50);
+    }
+
+    private static ImageUtility.GridLayout CalculateLayout(int characterCount, int buddyCount) =>
+        ImageUtility.CalculateSplitGridLayout(characterCount, buddyCount,
+            CharacterModuleRenderer.NoWeaponCanvasSize.Width, CharacterModuleRenderer.NoWeaponCanvasSize.Height,
+            [170, 50, 120, 50], 20, 80);
+
     public override async Task RenderCardAsync(
         Image<Rgba32> background,
         ICardGenerationContext<(IEnumerable<ZzzBasicAvatarData>, IEnumerable<ZzzBuddyData>)> context,
@@ -164,12 +182,12 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
             .ThenBy(x => x.Name)
             .ToList();
 
-        var buddyModuleTasks = sortedBuddyData.Select(async x =>
+        var buddyImages = m_RosterImages.LoadAvatars(
+            sortedBuddyData.Select(x => x.ToImageName()), disposables, cancellationToken,
+            static image => image.Mutate(ctx => ctx.Crop(new Rectangle(45, 20, image.Width - 45, image.Height - 20))));
+        var buddyModuleTasks = sortedBuddyData.Select(async (x, index) =>
         {
-            await using var stream = await m_RosterImages.OpenAsync(x!.ToImageName(), cancellationToken);
-            var image = await Image.LoadAsync(stream, cancellationToken);
-            image.Mutate(ctx => ctx.Crop(new Rectangle(45, 20, image.Width - 45, image.Height - 20)));
-            disposables.Add(image);
+            var image = await buddyImages[index];
             return new CharacterModuleData(
                 x.Name,
                 x.Level,
@@ -187,14 +205,7 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
         var charModules = await characters;
         var buddyModules = await buddies;
 
-        var layout = ImageUtility.CalculateSplitGridLayout(
-            charModules.Length,
-            buddyModules.Length,
-            renderer.CanvasSize.Width,
-            renderer.CanvasSize.Height,
-            [170, 50, 120, 50],
-            20,
-            80);
+        var layout = CalculateLayout(charModules.Length, buddyModules.Length);
 
         var charCountByElem = charData
             .GroupBy(x => x.ElementType)
@@ -219,10 +230,17 @@ public class ZzzCharListCardService : CardServiceBase<(IEnumerable<ZzzBasicAvata
         if (background.Width != outputWidth || background.Height != outputHeight)
             background.Mutate(ctx => ctx.Resize(outputWidth, outputHeight));
 
+        foreach (var frame in background.Frames)
+        {
+            frame.ProcessPixelRows(rows =>
+            {
+                for (var y = 0; y < rows.Height; y++)
+                    rows.GetRowSpan(y).Fill(new Rgba32(27, 27, 27));
+            });
+        }
+
         background.Mutate(ctx =>
         {
-            ctx.Paint(canvas => canvas.Fill(Brushes.Solid(Color.FromPixel(new Rgb24(27, 27, 27))), new Rectangle(0, 0, background.Width, background.Height)));
-
             var footerModules = new List<Image<Rgba32>>();
 
             foreach (var entry in charCountByRarity)

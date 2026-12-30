@@ -15,25 +15,28 @@ internal sealed class RosterImageReader(IImageRepository repository, int maxConc
     // Roster tiles only draw their avatars. Share each load within this render, keeping one slot
     // per character and using the full asset key so different outfits remain independent.
     public Task<Image>[] LoadAvatars(
-        IEnumerable<string> imageNames, DisposableBag disposables, CancellationToken cancellationToken)
+        IEnumerable<string> imageNames, DisposableBag disposables, CancellationToken cancellationToken,
+        Action<Image>? prepare = null)
     {
         var loads = new Dictionary<string, Task<Image>>(StringComparer.Ordinal);
         return imageNames.Select(name =>
         {
             if (!loads.TryGetValue(name, out var image))
             {
-                image = LoadImageAsync(name, disposables, cancellationToken);
+                image = LoadImageAsync(name, disposables, cancellationToken, prepare);
                 loads.Add(name, image);
             }
             return image;
         }).ToArray();
     }
 
-    public async Task<Image> LoadImageAsync(string name, DisposableBag disposables, CancellationToken cancellationToken)
+    public async Task<Image> LoadImageAsync(string name, DisposableBag disposables, CancellationToken cancellationToken,
+        Action<Image>? prepare = null)
     {
         await using var stream = await OpenAsync(name, cancellationToken);
         var image = await Image.LoadAsync(stream, cancellationToken);
         disposables.Add(image);
+        prepare?.Invoke(image);
         return image;
     }
 
