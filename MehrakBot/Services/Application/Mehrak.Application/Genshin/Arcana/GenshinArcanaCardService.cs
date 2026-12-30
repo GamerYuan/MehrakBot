@@ -35,6 +35,9 @@ public class GenshinArcanaCardService : CardServiceBase<GenshinTarotCardState>, 
     private static readonly Rgba32 ArcanaBaseColor = new(0x0d, 0x0c, 0x23);
     private static readonly int[] RowCounts = [6, 6, 6, 4];
 
+    // Two 320 x 440 images per card (locked and unlocked), at most 23.7 MiB of pixels.
+    private readonly StockImageCache m_Artwork = new(GenshinArcanaCardCatalog.Cards.Count * 2, CardWidth * CardHeight);
+
     private readonly object m_ResourceLock = new();
     private readonly SemaphoreSlim m_InitializationLock = new(1, 1);
 
@@ -127,8 +130,8 @@ public class GenshinArcanaCardService : CardServiceBase<GenshinTarotCardState>, 
 
         var artworkTasks = cards.Select(async (card, index) =>
         {
-            var artwork = await LoadImageFromRepositoryAsync<Rgba32>(card.AssetKey, disposables, cancellationToken)
-                .ConfigureAwait(false);
+            await using var stream = await OpenArtworkAsync(card.AssetKey, cancellationToken).ConfigureAwait(false);
+            var artwork = await m_Artwork.LoadAsync(stream, disposables, cancellationToken).ConfigureAwait(false);
             if (artwork.Width != CardWidth || artwork.Height != CardHeight)
                 throw new InvalidOperationException($"Lunar Arcana artwork must be prepared at {CardWidth}x{CardHeight}: {card.AssetKey}");
             return (index, artwork);

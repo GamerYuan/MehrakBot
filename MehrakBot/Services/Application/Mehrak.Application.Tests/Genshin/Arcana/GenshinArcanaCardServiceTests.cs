@@ -102,6 +102,40 @@ public class GenshinArcanaCardServiceTests
     }
 
     [Test]
+    public async Task RenderCardAsync_ArtworkReplacedUnderSameKey_UsesNewPixels()
+    {
+        var repository = ArcanaSyntheticImageFactory.CreateRepository();
+        var state = await ReadSampleAsync();
+        var firstCard = GenshinArcanaCardCatalog.Resolve(state)[0];
+        var bytes = ArcanaSyntheticImageFactory.GetArtPng(firstCard.Position, firstCard.IsUnlock);
+        repository.Setup(x => x.DownloadFileToStreamAsync(firstCard.AssetKey, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => (Stream)new MemoryStream(bytes, writable: false));
+
+        using var service = new TestableCardService(repository.Object);
+        await service.InitializeAsync();
+
+        async Task<Rgba32> ReadFirstCardCenterAsync()
+        {
+            using var canvas = service.CreateCanvas();
+            using var disposables = new DisposableBag();
+            await service.RenderCardAsync(canvas, CreateContext(state), disposables);
+            var cell = ArcanaSyntheticImageFactory.GetCellBounds(0);
+            return canvas[cell.X + cell.Width / 2, cell.Y + cell.Height / 2];
+        }
+
+        var original = await ReadFirstCardCenterAsync();
+        Assert.That(await ReadFirstCardCenterAsync(), Is.EqualTo(original));
+        bytes = ArcanaSyntheticImageFactory.GetArtPng(firstCard.Position, !firstCard.IsUnlock);
+        var replacement = await ReadFirstCardCenterAsync();
+
+        Assert.That(replacement, Is.EqualTo(ArcanaSyntheticImageFactory.ExpectedRenderedColor(
+            firstCard.Position - 1, !firstCard.IsUnlock)));
+        Assert.That(replacement, Is.Not.EqualTo(original));
+        repository.Verify(x => x.DownloadFileToStreamAsync(firstCard.AssetKey, It.IsAny<CancellationToken>()),
+            Times.Exactly(3));
+    }
+
+    [Test]
     public async Task GetCardAsync_WikiaAssetsAndUserSample_SavesSquarePreview()
     {
         var assetsRoot = Path.Combine(AppContext.BaseDirectory, "Assets", "Genshin");
