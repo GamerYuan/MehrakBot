@@ -138,11 +138,8 @@ internal class GenshinCharacterCardService : CharacterCardServiceBase<GenshinCha
         if (Fonts.Medium == null || Fonts.Small == null)
             throw new CommandException("An error occurred when generating Genshin Character card");
 
-        var characterPortrait = await LoadPortraitAsync(context,
-            () => LoadImageFromRepositoryAsync<Rgba32>(
-                charInfo.Base.ToImageName(), disposables, cancellationToken),
-            disposables, cancellationToken);
-
+        var (characterPortrait, _) = await LoadRepositoryPortraitAsync(context,
+            () => charInfo.Base.ToImageName(), disposables, cancellationToken);
 
         var offsetX = context.PortraitConfig?.OffsetX ?? 0;
         var scaledImageMinX = (1280 - characterPortrait.Width) / 2 + offsetX;

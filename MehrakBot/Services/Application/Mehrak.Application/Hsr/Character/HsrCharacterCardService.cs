@@ -116,13 +116,8 @@ public class HsrCharacterCardService : CharacterCardServiceBase<HsrCharacterInfo
         using var scope = m_ScopeFactory.CreateScope();
         var relicContext = scope.ServiceProvider.GetRequiredService<RelicDbContext>();
 
-        var usingStockPortrait = false;
-        var characterPortrait = await LoadPortraitAsync(context, () =>
-        {
-            usingStockPortrait = true;
-            return LoadImageFromRepositoryAsync<Rgba32>(
-                characterInformation.ToImageName(), disposables, cancellationToken);
-        }, disposables, cancellationToken);
+        var (characterPortrait, usingStockPortrait) = await LoadRepositoryPortraitAsync(context,
+            () => characterInformation.ToImageName(), disposables, cancellationToken);
 
         var equipImageTask = characterInformation.Equip == null
             ? LoadImageFromRepositoryAsync<Rgba32>(FileNameFormat.Hsr.LightconeTemplateName, disposables, cancellationToken)
