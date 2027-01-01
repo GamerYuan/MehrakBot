@@ -11,6 +11,7 @@ using Mehrak.Domain;
 using Mehrak.Domain.Card;
 using Mehrak.Domain.Shared.Common;
 using Mehrak.Domain.Shared.Enums;
+using Mehrak.Domain.Shared.Services;
 using Mehrak.GameApi.Hsr.Types;
 
 #endregion
@@ -33,14 +34,18 @@ internal static class HsrApplicationServiceExtensions
         services.AddKeyedTransient<IApplicationService, HsrEndGameApplicationService>(CommandName.Hsr.ApocalypticShadow);
 
         services.AddKeyedSingleton<ICardService<HsrEndInformation>, HsrPureFictionCardService>(HsrEndGameMode.PureFiction);
-        services.RegisterAsyncInitializableForKeyed<ICardService<HsrEndInformation>, HsrPureFictionCardService>(HsrEndGameMode.PureFiction);
+        // Disposable renderers must survive the hosted service's initialization scope.
+        services.AddSingleton<IAsyncInitializable>(sp =>
+            (HsrPureFictionCardService)sp.GetRequiredKeyedService<ICardService<HsrEndInformation>>(HsrEndGameMode.PureFiction));
 
         services.AddKeyedSingleton<ICardService<HsrEndInformation>, HsrApocalypticShadowCardService>(HsrEndGameMode.ApocalypticShadow);
-        services.RegisterAsyncInitializableForKeyed<ICardService<HsrEndInformation>, HsrApocalypticShadowCardService>(HsrEndGameMode.ApocalypticShadow);
+        services.AddSingleton<IAsyncInitializable>(sp =>
+            (HsrApocalypticShadowCardService)sp.GetRequiredKeyedService<ICardService<HsrEndInformation>>(HsrEndGameMode.ApocalypticShadow));
 
         services.AddKeyedTransient<IApplicationService, HsrMemoryApplicationService>(CommandName.Hsr.Memory);
         services.AddSingleton<ICardService<HsrMemoryInformation>, HsrMemoryCardService>();
-        services.RegisterAsyncInitializableFor<ICardService<HsrMemoryInformation>, HsrMemoryCardService>();
+        services.AddSingleton<IAsyncInitializable>(sp =>
+            (HsrMemoryCardService)sp.GetRequiredService<ICardService<HsrMemoryInformation>>());
 
         services.AddKeyedTransient<IApplicationService, HsrAnomalyApplicationService>(CommandName.Hsr.Anomaly);
         services.AddSingleton<ICardService<HsrAnomalyInformation>, HsrAnomalyCardService>();

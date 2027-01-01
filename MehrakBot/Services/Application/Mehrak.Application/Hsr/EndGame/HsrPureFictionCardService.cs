@@ -5,6 +5,7 @@ using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Domain.Image;
 using Mehrak.Domain.Image.Models;
 using Mehrak.GameApi.Hsr.Types;
+using Mehrak.Infrastructure.Shared.Storage;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
@@ -25,6 +26,7 @@ internal class HsrPureFictionCardService : HsrEndGameCardServiceBase
         IApplicationMetrics metrics)
         : base("Hsr PF", imageRepository, logger, metrics)
     {
+        ArtworkReader = new QueuedImageReader(imageRepository, maxConcurrency: 32);
     }
 
     protected override async Task LoadModeResourcesAsync(CancellationToken cancellationToken)

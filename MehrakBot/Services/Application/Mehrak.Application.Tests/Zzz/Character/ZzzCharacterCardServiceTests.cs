@@ -6,6 +6,7 @@ using Mehrak.Application.Shared.Services.Types;
 using Mehrak.Application.Tests.TestUtils;
 using Mehrak.Application.Zzz;
 using Mehrak.Application.Zzz.Character;
+using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.Zzz.Types;
@@ -141,9 +142,16 @@ public class ZzzCharacterCardServiceTests
     {
         // Arrange - no PortraitImageStream set, simulating a failed download. The card service
         // should fall back to the stock portrait path.
+        var storage = S3TestHelper.Instance.ImageRepository;
+        var repository = new Mock<IImageRepository>(MockBehavior.Strict);
+        repository.Setup(x => x.ListFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string prefix, CancellationToken token) => storage.ListFilesAsync(prefix, token));
+        repository.Setup(x => x.DownloadFileToStreamAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string key, CancellationToken token) => storage.DownloadFileToStreamAsync(key, token));
+
         var cardService = new ZzzCharacterCardService(
             Metadata,
-            S3TestHelper.Instance.ImageRepository,
+            repository.Object,
             Mock.Of<ILogger<ZzzCharacterCardService>>(),
             CardBenchmarkMetrics.Create());
         await cardService.InitializeAsync();
@@ -163,6 +171,12 @@ public class ZzzCharacterCardServiceTests
         // Act - should not throw; falls back to the stock portrait.
         var image = await cardService.GetCardAsync(cardContext);
         Assert.That(image, Is.Not.Null);
+
+        // Jane's six slots share two suit images.
+        var diskKeys = characterDetail.AvatarList[0].Equip.Select(disk => disk.ToImageName()).Distinct().ToArray();
+        Assert.That(diskKeys, Has.Length.EqualTo(2));
+        foreach (var key in diskKeys)
+            repository.Verify(x => x.DownloadFileToStreamAsync(key, It.IsAny<CancellationToken>()), Times.Once);
 
         // Assert - the card should match the stock golden image (same test data + params),
         // proving the fallback path produces a byte-identical result rather than a degraded one.

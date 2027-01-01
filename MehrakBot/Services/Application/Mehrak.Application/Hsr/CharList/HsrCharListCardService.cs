@@ -51,6 +51,8 @@ internal class HsrCharListCardService : CardServiceBase<IEnumerable<HsrCharacter
 
     private Image m_WeaponPlaceholder = null!;
 
+    private readonly RosterImageReader m_RosterImages;
+
     public HsrCharListCardService(IImageRepository imageRepository,
         ILogger<HsrCharListCardService> logger,
         IApplicationMetrics metrics)
@@ -61,6 +63,7 @@ internal class HsrCharListCardService : CardServiceBase<IEnumerable<HsrCharacter
             metrics,
             LoadFonts("Assets/Fonts/hsr.ttf", titleSize: 40, normalSize: 28, smallSize: 20))
     {
+        m_RosterImages = new RosterImageReader(imageRepository);
     }
 
     public override async Task LoadStaticResourcesAsync(CancellationToken cancellationToken = default)
@@ -89,6 +92,20 @@ internal class HsrCharListCardService : CardServiceBase<IEnumerable<HsrCharacter
         }
     }
 
+    protected override Image<Rgba32> CreateBackground(ICardGenerationContext<IEnumerable<HsrCharacterInformation>> context)
+    {
+        if (!context.Data.TryGetNonEnumeratedCount(out var count))
+            return new Image<Rgba32>(1, 1);
+
+        var layout = CalculateLayout(count);
+        return new Image<Rgba32>(layout.OutputWidth, layout.OutputHeight + 50);
+    }
+
+    private static ImageUtility.GridLayout CalculateLayout(int count) =>
+        ImageUtility.CalculateGridLayout(count,
+            CharacterModuleRenderer.DefaultCanvasSize.Width,
+            CharacterModuleRenderer.DefaultCanvasSize.Height, [170, 50, 120, 50]);
+
     public override async Task RenderCardAsync(
         Image<Rgba32> background,
         ICardGenerationContext<IEnumerable<HsrCharacterInformation>> context,
@@ -99,21 +116,6 @@ internal class HsrCharListCardService : CardServiceBase<IEnumerable<HsrCharacter
 
         Logger.LogInformation("Generating character list card for user {UserId} with {CharCount} characters",
             context.GameProfile.GameUid, charData.Count);
-
-        // Load all distinct weapon images in parallel
-        var weaponEntries = charData.Where(x => x.Equip is not null).Select(x => x.Equip!)
-            .DistinctBy(x => x.Id)
-            .ToList();
-
-        var weaponTasks = weaponEntries.ToDictionary(
-            x => x.Id,
-            x => LoadWeaponImageAsync(x, disposables, cancellationToken));
-
-        await Task.WhenAll(weaponTasks.Values);
-
-        var weaponImages = weaponTasks.ToDictionary(
-            kvp => kvp.Key,
-            kvp => kvp.Value.Result);
 
         var moduleStyle = new CharacterModuleStyle(
             Fonts,
@@ -134,23 +136,32 @@ internal class HsrCharListCardService : CardServiceBase<IEnumerable<HsrCharacter
             .ThenBy(x => x.Name)
             .ToList();
 
-        var avatarTasks = sortedCharData.Select(async x =>
-        {
-            var avatarImage = await LoadImageFromRepositoryAsync(x.ToAvatarImageName(), disposables, cancellationToken);
-            var moduleData = new CharacterModuleData(
+        var weaponTasks = charData.Where(x => x.Equip is not null).Select(x => x.Equip!)
+            .DistinctBy(x => x.Id)
+            .ToDictionary(x => x.Id, x => LoadWeaponImageAsync(x, disposables, cancellationToken));
+        Task weapons = Task.WhenAll(weaponTasks.Values);
+        var avatars = Task.WhenAll(m_RosterImages.LoadAvatars(
+            sortedCharData.Select(x => x.ToAvatarImageName()), disposables, cancellationToken));
+
+        // Drain both groups before disposal, then propagate failures in the original weapon-first order.
+        await Task.WhenAll(weapons, avatars).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await weapons;
+        var avatarImages = await avatars;
+
+        var avatarDataList = sortedCharData.Select((x, index) => (
+            Character: x,
+            ModuleData: new CharacterModuleData(
                 x.Name,
                 x.Level,
                 x.Rarity!.Value - 1,
-                avatarImage,
+                avatarImages[index],
                 x.Rank,
                 Icon: m_SmallElementIcons[x.Element],
                 Weapon: x.Equip is null ? null : new WeaponModuleData(
                     x.Equip.Level,
                     x.Equip.Rarity - 1,
                     x.Equip.Rank,
-                    weaponImages[x.Equip.Id]));
-            return (Character: x, ModuleData: moduleData);
-        }).ToList();
+                    weaponTasks[x.Equip.Id].Result)))).ToArray();
 
         var charCountByElem = charData.GroupBy(x => x.Element!)
             .OrderBy(x => Array.IndexOf(Elements, x.Key))
@@ -159,21 +170,22 @@ internal class HsrCharListCardService : CardServiceBase<IEnumerable<HsrCharacter
             .OrderBy(x => x.Key)
             .Select(x => new { Rarity = x.Key, Count = x.Count() }).ToList();
 
-        var avatarDataList = await Task.WhenAll(avatarTasks);
-
         var renderer = new CharacterModuleRenderer(moduleStyle);
-        var layout =
-            ImageUtility.CalculateGridLayout(avatarDataList.Length,
-                renderer.CanvasSize.Width, renderer.CanvasSize.Height, [170, 50, 120, 50]);
+        var layout = CalculateLayout(avatarDataList.Length);
 
         var outputWidth = layout.OutputWidth;
         var outputHeight = layout.OutputHeight + 50;
         if (background.Width != outputWidth || background.Height != outputHeight)
             background.Mutate(ctx => ctx.Resize(outputWidth, outputHeight));
+
+        background.ProcessPixelRows(rows =>
+        {
+            for (var y = 0; y < rows.Height; y++)
+                rows.GetRowSpan(y).Fill(new Rgba32(27, 27, 27));
+        });
+
         background.Mutate(ctx =>
         {
-            ctx.Paint(canvas => canvas.Fill(Brushes.Solid(Color.FromPixel(new Rgb24(27, 27, 27))), new Rectangle(0, 0, background.Width, background.Height)));
-
             var footerModules = new List<Image<Rgba32>>();
             foreach (var entry in charCountByRarity.OrderByDescending(x => x.Rarity))
             {
@@ -213,7 +225,7 @@ internal class HsrCharListCardService : CardServiceBase<IEnumerable<HsrCharacter
 
     private async Task<Image> LoadWeaponImageAsync(Equip weapon, DisposableBag disposables, CancellationToken cancellationToken)
     {
-        var image = await LoadImageFromRepositoryAsync(weapon.ToIconImageName(), disposables, cancellationToken);
+        var image = await m_RosterImages.LoadImageAsync(weapon.ToIconImageName(), disposables, cancellationToken);
         image.Mutate(ctx => ctx.Resize(150, 0, KnownResamplers.Bicubic));
         return image;
     }

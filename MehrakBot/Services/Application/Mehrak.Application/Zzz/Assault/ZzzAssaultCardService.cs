@@ -8,6 +8,7 @@ using Mehrak.Domain.Image;
 using Mehrak.Domain.Image.Models;
 using Mehrak.Domain.User.Abstractions;
 using Mehrak.GameApi.Zzz.Types;
+using Mehrak.Infrastructure.Shared.Storage;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
@@ -46,6 +47,7 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
             metrics,
             LoadFonts("Assets/Fonts/zzz.ttf", titleSize: 40, normalSize: 28, smallSize: 20))
     {
+        ArtworkReader = new QueuedImageReader(imageRepository, maxConcurrency: 24);
     }
 
     public override async Task LoadStaticResourcesAsync(CancellationToken cancellationToken = default)
@@ -91,10 +93,15 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
         m_BaseBuddyImage.Mutate(ctx => ctx.Transform(new AffineTransformBuilder().AppendTranslation(new PointF(-45, 0))));
     }
 
-    protected override Image<Rgba32> CreateBackground()
+    private static (bool HasHard, int ParentY, int Height) GetLayout(ZzzAssaultData data)
     {
-        return new Image<Rgba32>(1, 1);
+        var hasHard = data.HasHard && data.HardList.Count > 0;
+        var parentY = hasHard ? 490 : 130;
+        return (hasHard, parentY, parentY + 100 + data.List.Count * 270 + 60);
     }
+
+    protected override Image<Rgba32> CreateBackground(ICardGenerationContext<ZzzAssaultData> context) =>
+        new(1050, GetLayout(context.Data).Height);
 
     public override async Task RenderCardAsync(
         Image<Rgba32> background,
@@ -103,9 +110,7 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
         CancellationToken cancellationToken = default)
     {
         var data = context.Data;
-        var hasHard = data.HasHard && data.HardList.Count > 0;
-        var parentY = hasHard ? 490 : 130;
-        var height = parentY + 100 + data.List.Count * 270 + 60;
+        var (hasHard, parentY, height) = GetLayout(data);
 
         var allFloors = hasHard ? [.. data.List, .. data.HardList] : data.List;
 
@@ -113,7 +118,7 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
             .DistinctBy(x => x.Id)
             .Select(async x =>
             {
-                await using var stream = await ImageRepository.DownloadFileToStreamAsync(x.ToImageName(), cancellationToken);
+                await using var stream = await OpenArtworkAsync(x.ToImageName(), cancellationToken);
                 var image = await Image.LoadAsync(stream, cancellationToken);
                 ZzzAvatar avatar = new(x.Id, x.Level, x.Rarity[0], x.Rank, image);
                 disposables.Add(avatar);
@@ -126,7 +131,7 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
             .DistinctBy(x => x!.Id)
             .Select(async x =>
             {
-                await using var stream = await ImageRepository.DownloadFileToStreamAsync(x!.ToImageName(), cancellationToken);
+                await using var stream = await OpenArtworkAsync(x!.ToImageName(), cancellationToken);
                 var image = await Image.LoadAsync(stream, cancellationToken);
                 disposables.Add(image);
                 image.Mutate(ctx => ctx.Transform(new AffineTransformBuilder().AppendTranslation(new PointF(-45, 0))));
@@ -162,7 +167,8 @@ internal class ZzzAssaultCardService : CardServiceBase<ZzzAssaultData>
 
         background.Mutate(ctx =>
         {
-            ctx.Resize(1050, height);
+            if (background.Width != 1050 || background.Height != height)
+                ctx.Resize(1050, height);
             var imageSize = ctx.GetCurrentSize();
 
             ctx.Paint(canvas =>

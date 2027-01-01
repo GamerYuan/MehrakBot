@@ -9,6 +9,7 @@ using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Common;
 using Mehrak.Domain.Shared.Services;
 using Mehrak.Domain.User.Abstractions;
+using Mehrak.Infrastructure.Shared.Storage;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
@@ -72,6 +73,9 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
 
     protected Image<Rgba32>? StaticBackground;
 
+    // Only repository artwork uses the queue. Every decode still owns a separate mutable image.
+    private protected QueuedImageReader? ArtworkReader { get; init; }
+
     protected static readonly DrawingOptions ClipOptions = new();
 
     protected CardServiceBase(
@@ -86,6 +90,18 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
         Logger = logger;
         Metrics = metrics;
         Fonts = fonts;
+    }
+
+    private protected CardServiceBase(
+        string cardTypeName,
+        IImageRepository imageRepository,
+        ILogger logger,
+        IApplicationMetrics metrics,
+        FontDefinitions fonts,
+        int maxArtworkDownloads)
+        : this(cardTypeName, imageRepository, logger, metrics, fonts)
+    {
+        ArtworkReader = new QueuedImageReader(imageRepository, maxArtworkDownloads);
     }
 
     public abstract Task LoadStaticResourcesAsync(CancellationToken cancellationToken = default);
@@ -119,6 +135,7 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
 
             await RenderCardAsync(background, context, disposables, cancellationToken);
 
+            stream.Capacity = GetInitialJpegCapacity(background.Size, context);
             await background.SaveAsJpegAsync(stream, JpegEncoder, cancellationToken);
             stream.Position = 0;
 
@@ -151,6 +168,14 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
         }
     }
 
+    protected virtual int GetInitialJpegCapacity(Size size, ICardGenerationContext<TData> context)
+    {
+        // Most card fixtures fit in 0.625 bytes per pixel. Larger JPEGs can still grow the stream.
+        const double EstimatedBytesPerPixel = 0.625;
+        const int MaxInitialCapacity = 3 * 1024 * 1024;
+        return (int)Math.Min(MaxInitialCapacity, EstimatedBytesPerPixel * size.Width * size.Height);
+    }
+
     protected virtual Image<Rgba32> CreateBackground(ICardGenerationContext<TData> context) => CreateBackground();
 
     protected virtual Image<Rgba32> CreateBackground()
@@ -162,9 +187,12 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
         return new Image<Rgba32>(1920, 1080);
     }
 
+    private protected Task<Stream> OpenArtworkAsync(string name, CancellationToken cancellationToken) =>
+        ArtworkReader?.OpenAsync(name, cancellationToken) ?? ImageRepository.DownloadFileToStreamAsync(name, cancellationToken);
+
     protected async Task<Image> LoadImageFromRepositoryAsync(string imageName, DisposableBag disposable, CancellationToken cancellationToken = default)
     {
-        await using var stream = await ImageRepository.DownloadFileToStreamAsync(imageName, cancellationToken);
+        await using var stream = await OpenArtworkAsync(imageName, cancellationToken);
         var image = await Image.LoadAsync(stream, cancellationToken);
         disposable.Add(image);
         return image;
@@ -173,7 +201,7 @@ public abstract class CardServiceBase<TData> : ICardService<TData>, IAsyncInitia
     protected async Task<Image<T>> LoadImageFromRepositoryAsync<T>(string imageName, DisposableBag disposable, CancellationToken cancellationToken = default)
         where T : unmanaged, IPixel<T>
     {
-        await using var stream = await ImageRepository.DownloadFileToStreamAsync(imageName, cancellationToken);
+        await using var stream = await OpenArtworkAsync(imageName, cancellationToken);
         var image = await Image.LoadAsync<T>(stream, cancellationToken);
         disposable.Add(image);
         return image;

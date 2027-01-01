@@ -1,6 +1,7 @@
 ﻿#region
 
 using System.Numerics;
+using System.Runtime.ExceptionServices;
 using Mehrak.Application.Renderers.Extensions;
 using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Renderers;
@@ -12,6 +13,7 @@ using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.User.Abstractions;
 using Mehrak.GameApi.Hsr.Types;
 using Mehrak.Infrastructure.Relic;
+using Mehrak.Infrastructure.Shared.Storage;
 using Microsoft.EntityFrameworkCore;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
@@ -28,6 +30,7 @@ namespace Mehrak.Application.Hsr.Character;
 public class HsrCharacterCardService : CharacterCardServiceBase<HsrCharacterInformation>
 {
     private readonly IServiceScopeFactory m_ScopeFactory;
+    private readonly StockPanelCache m_StockPanels = new();
     private Dictionary<int, Image> m_StatImages = null!;
     private Dictionary<int, Image> m_DimmedStatImages = null!;
     private Image<Rgba32>[] m_RelicTemplateImages = new Image<Rgba32>[7];
@@ -51,6 +54,7 @@ public class HsrCharacterCardService : CharacterCardServiceBase<HsrCharacterInfo
             LoadFonts("Assets/Fonts/hsr.ttf", titleSize: 64, normalSize: 40, mediumSize: 36, smallSize: 28))
     {
         m_ScopeFactory = scopeFactory;
+        ArtworkReader = new QueuedImageReader(imageRepository, maxConcurrency: 32);
     }
 
     public override async Task LoadStaticResourcesAsync(CancellationToken cancellationToken = default)
@@ -112,10 +116,8 @@ public class HsrCharacterCardService : CharacterCardServiceBase<HsrCharacterInfo
         using var scope = m_ScopeFactory.CreateScope();
         var relicContext = scope.ServiceProvider.GetRequiredService<RelicDbContext>();
 
-        Image characterPortrait = await LoadPortraitAsync(context,
-            () => LoadImageFromRepositoryAsync<Rgba32>(
-                characterInformation.ToImageName(), disposables, cancellationToken),
-            disposables, cancellationToken);
+        var (characterPortrait, usingStockPortrait) = await LoadRepositoryPortraitAsync(context,
+            () => characterInformation.ToImageName(), disposables, cancellationToken);
 
         var equipImageTask = characterInformation.Equip == null
             ? LoadImageFromRepositoryAsync<Rgba32>(FileNameFormat.Hsr.LightconeTemplateName, disposables, cancellationToken)
@@ -228,6 +230,41 @@ public class HsrCharacterCardService : CharacterCardServiceBase<HsrCharacterInfo
 
         var accentColor = GetAccentColor(characterInformation.Element!);
 
+        // Compose the portrait and blurred panel while the remaining assets are in flight.
+        ExceptionDispatchInfo? backgroundError = null;
+        try
+        {
+            var offsetX = context.PortraitConfig?.OffsetX ?? 0;
+            var offsetY = context.PortraitConfig?.OffsetY ?? 0;
+            if (usingStockPortrait && characterPortrait is Image<Rgba32> stock)
+                await m_StockPanels.DrawAsync(background, stock, new Point(offsetX, offsetY), DrawPanel);
+            else
+                DrawPanel();
+
+            void DrawPanel() => background.Mutate(ctx =>
+            {
+                ctx.Paint(canvas =>
+                {
+                    canvas.DrawImage(characterPortrait, characterPortrait.Bounds,
+                        new RectangleF(400 - characterPortrait.Width / 2 + offsetX, 700 - characterPortrait.Height / 2 + offsetY,
+                            characterPortrait.Width, characterPortrait.Height),
+                        KnownResamplers.Bicubic);
+                    canvas.Apply(
+                        CreateLeftRoundedRectanglePath(background.Width - 800, background.Height, 100).Translate(800, 0),
+                        region =>
+                        {
+                            region.GaussianBlur(30);
+                            region.Brightness(0.35f);
+                        });
+                });
+            });
+        }
+        catch (Exception ex)
+        {
+            // Keep image-loading errors ahead of drawing failures.
+            backgroundError = ExceptionDispatchInfo.Capture(ex);
+        }
+
         var equipImage = await equipImageTask;
         (bool Active, Image Image)[] ranks = [.. (await Task.WhenAll(rankTasks)).Reverse()];
         (bool Active, Image Image)? exRankImage = exRankTask is null ? null : await exRankTask;
@@ -246,25 +283,11 @@ public class HsrCharacterCardService : CharacterCardServiceBase<HsrCharacterInfo
         (Relic? Data, Image<Rgba32>? Image)[] ornamentSlots = [.. await Task.WhenAll(ornamentImageTasks)];
         (Skill Data, Image Image)[] servantImages = [.. await Task.WhenAll(servantTask)];
 
+        backgroundError?.Throw();
         background.Mutate(ctx =>
         {
             ctx.Paint(canvas =>
             {
-                var offsetX = context.PortraitConfig?.OffsetX ?? 0;
-                var offsetY = context.PortraitConfig?.OffsetY ?? 0;
-
-                canvas.DrawImage(characterPortrait, characterPortrait.Bounds,
-                    new RectangleF(400 - characterPortrait.Width / 2 + offsetX, 700 - characterPortrait.Height / 2 + offsetY,
-                        characterPortrait.Width, characterPortrait.Height),
-                    KnownResamplers.Bicubic);
-                canvas.Apply(
-                    CreateLeftRoundedRectanglePath(background.Width - 800, background.Height, 100).Translate(800, 0),
-                    region =>
-                    {
-                        region.GaussianBlur(30);
-                        region.Brightness(0.35f);
-                    });
-
                 canvas.DrawBoundedTextWithShadow(characterInformation.Name!, new RichTextOptions(Fonts.Title)
                 {
                     Origin = new PointF(70, 50),

@@ -7,6 +7,7 @@ using Mehrak.Domain.Protobuf;
 using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.User.Models;
 using Mehrak.Infrastructure.User;
+using Mehrak.Infrastructure.User.Extensions;
 using Mehrak.Infrastructure.User.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -72,13 +73,7 @@ internal abstract class CommandExecutorServiceBase : ICommandExecutorService
         var profile = user.Profiles?.FirstOrDefault(x => x.ProfileId == profileId);
         if (profile == null) return null;
 
-        var region = await m_UserContext.Regions
-            .AsNoTracking()
-            .Where(x => x.ProfileId == profile.Id && x.Game == game)
-            .Select(x => new { x.Region })
-            .FirstOrDefaultAsync();
-
-        return region?.Region;
+        return await m_UserContext.GetLastUsedRegionAsync(profile.Id, game);
     }
 
     protected async Task UpdateLastUsedServerAsync(UserDto user, int profileId, Game game, string server)
@@ -86,9 +81,14 @@ internal abstract class CommandExecutorServiceBase : ICommandExecutorService
         var profile = user.Profiles?.FirstOrDefault(x => x.ProfileId == profileId);
         if (profile == null) return;
 
+        // Compare the stored value even when this context already tracks the region.
         var region = await m_UserContext.Regions
+            .AsTracking()
             .Where(x => x.ProfileId == profile.Id && x.Game == game)
+            .Select(x => new { Entity = x, x.Region })
             .FirstOrDefaultAsync();
+
+        if (region?.Region == server) return;
 
         try
         {
@@ -103,8 +103,8 @@ internal abstract class CommandExecutorServiceBase : ICommandExecutorService
             }
             else
             {
-                region.Region = server;
-                m_UserContext.Update(region);
+                region.Entity.Region = server;
+                m_UserContext.Entry(region.Entity).Property(x => x.Region).IsModified = true;
             }
 
             await m_UserContext.SaveChangesAsync();

@@ -20,8 +20,17 @@ using SixLabors.ImageSharp.Processing;
 
 namespace Mehrak.Application.Hsr.EndGame;
 
-internal abstract class HsrEndGameCardServiceBase : CardServiceBase<HsrEndInformation>
+internal abstract class HsrEndGameCardServiceBase : CardServiceBase<HsrEndInformation>, IDisposable
 {
+    private const int CardWidth = 1950;
+    private const int HeaderHeight = 250;
+    private const int QuickClearHeight = 180;
+    private const int RegularHeight = 600;
+    private const int PreparedHeight = HeaderHeight + QuickClearHeight + RegularHeight;
+
+    private readonly Lock m_BackgroundLock = new();
+    private bool m_Disposed;
+
     protected Image StarLit = null!;
     protected Image StarUnlit = null!;
     protected Image ExtraStar = null!;
@@ -64,6 +73,24 @@ internal abstract class HsrEndGameCardServiceBase : CardServiceBase<HsrEndInform
         StarUnlit = starUnlit;
         CycleIcon = await cycleTask;
         ExtraStar = await extraStarTask;
+
+        // Keep just the layout with one quick-clear row and one regular row.
+        var prepared = CreateBackground();
+        try
+        {
+            ResizeBackground(prepared, PreparedHeight);
+            lock (m_BackgroundLock)
+            {
+                ObjectDisposedException.ThrowIf(m_Disposed, this);
+                StaticBackground?.Dispose();
+                StaticBackground = prepared;
+            }
+        }
+        catch
+        {
+            prepared.Dispose();
+            throw;
+        }
     }
 
     private static Image CloneAsUnlit(Image source)
@@ -91,6 +118,52 @@ internal abstract class HsrEndGameCardServiceBase : CardServiceBase<HsrEndInform
         return GetModeBackgroundImage().CloneAs<Rgba32>();
     }
 
+    protected override Image<Rgba32> CreateBackground(ICardGenerationContext<HsrEndInformation> context)
+    {
+        var (first, second) = GetRowHeights(GetFloorDetails(context.Data));
+        lock (m_BackgroundLock)
+        {
+            ObjectDisposedException.ThrowIf(m_Disposed, this);
+            return HeaderHeight + first + second == PreparedHeight && StaticBackground != null
+                ? StaticBackground.CloneAs<Rgba32>()
+                : CreateBackground();
+        }
+    }
+
+    private static (int First, int Second) GetRowHeights(List<(int FloorNumber, HsrEndFloorDetail? Data)> floors) =>
+        (Math.Max(GetBlobHeight(floors[0].Data), GetBlobHeight(floors[1].Data)),
+            Math.Max(GetBlobHeight(floors[2].Data), GetBlobHeight(floors[3].Data)));
+
+    private static void ResizeBackground(Image<Rgba32> background, int height)
+    {
+        background.Mutate(ctx => ctx.Resize(new ResizeOptions
+        {
+            CenterCoordinates = new PointF(ctx.GetCurrentSize().Width / 2f, ctx.GetCurrentSize().Height / 2f),
+            Size = new Size(CardWidth, height),
+            Mode = ResizeMode.Crop,
+            Sampler = KnownResamplers.Bicubic
+        }));
+    }
+
+    protected virtual void DisposeModeResources() => GetModeBackgroundImage()?.Dispose();
+
+    public void Dispose()
+    {
+        lock (m_BackgroundLock)
+        {
+            if (m_Disposed)
+                return;
+
+            m_Disposed = true;
+            StaticBackground?.Dispose();
+            StarLit?.Dispose();
+            StarUnlit?.Dispose();
+            CycleIcon?.Dispose();
+            ExtraStar?.Dispose();
+            DisposeModeResources();
+        }
+    }
+
     public override async Task RenderCardAsync(
         Image<Rgba32> background,
         ICardGenerationContext<HsrEndInformation> context,
@@ -105,43 +178,47 @@ internal abstract class HsrEndGameCardServiceBase : CardServiceBase<HsrEndInform
             .DistinctBy(x => x.Id)
             .ToList();
 
-        var avatarImages = (await Task.WhenAll(avatarEntries.Select(async x =>
-        {
-            await using var stream = await ImageRepository.DownloadFileToStreamAsync(x.ToImageName(), cancellationToken);
-            var avatar = new HsrAvatar(x.Id, x.Level, x.Rarity, x.Rank, await Image.LoadAsync<Rgba32>(stream, cancellationToken));
-            disposables.Add(avatar);
-            return avatar;
-        }))).ToDictionary(x => x.AvatarId, x => x);
-
         var buffEntries = gameModeData.AllFloorDetail
             .SelectMany(x => new[] { x.Node1?.Buff, x.Node2?.Buff, x.Node3?.Buff })
             .OfType<HsrEndBuff>()
             .DistinctBy(x => x.Id)
             .ToList();
 
-        var buffImages = (await Task.WhenAll(buffEntries.Select(async x =>
+        var avatars = Task.WhenAll(avatarEntries.Select(async x =>
+        {
+            await using var stream = await OpenArtworkAsync(x.ToImageName(), cancellationToken);
+            var avatar = new HsrAvatar(x.Id, x.Level, x.Rarity, x.Rank, await Image.LoadAsync<Rgba32>(stream, cancellationToken));
+            disposables.Add(avatar);
+            return avatar;
+        }));
+        var buffs = Task.WhenAll(buffEntries.Select(async x =>
         {
             var image = await LoadImageFromRepositoryAsync<Rgba32>(x.ToImageName(), disposables, cancellationToken);
             return (x.Id, Image: image);
-        }))).ToDictionary(x => x.Id, x => x.Image);
+        }));
 
-        var floorDetails = GetFloorDetails(gameModeData);
-        var pairBlobHeights = Enumerable.Range(0, 2)
-            .Select(pairIndex => Math.Max(
-                GetBlobHeight(floorDetails[pairIndex * 2].Data),
-                GetBlobHeight(floorDetails[pairIndex * 2 + 1].Data)))
-            .ToArray();
-        var height = 250 + pairBlobHeights.Sum();
+        List<(int FloorNumber, HsrEndFloorDetail? Data)> floorDetails;
+        (int First, int Second) rowHeights;
+        Dictionary<int, HsrAvatar> avatarImages;
+        Dictionary<int, Image<Rgba32>> buffImages;
+        try
+        {
+            floorDetails = GetFloorDetails(gameModeData);
+            rowHeights = GetRowHeights(floorDetails);
+            var height = HeaderHeight + rowHeights.First + rowHeights.Second;
+            if (background.Width != CardWidth || background.Height != height)
+                ResizeBackground(background, height);
+        }
+        finally
+        {
+            // Drain both groups even if resize fails, then propagate errors in the original load order.
+            await Task.WhenAll(avatars, buffs).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            avatarImages = (await avatars).ToDictionary(x => x.AvatarId);
+            buffImages = (await buffs).ToDictionary(x => x.Id, x => x.Image);
+        }
 
         background.Mutate(ctx =>
         {
-            ctx.Resize(new ResizeOptions
-            {
-                CenterCoordinates = new PointF(ctx.GetCurrentSize().Width / 2f, ctx.GetCurrentSize().Height / 2f),
-                Size = new Size(1950, height),
-                Mode = ResizeMode.Crop,
-                Sampler = KnownResamplers.Bicubic
-            });
             var imageSize = ctx.GetCurrentSize();
 
             ctx.Paint(canvas =>
@@ -152,7 +229,7 @@ internal abstract class HsrEndGameCardServiceBase : CardServiceBase<HsrEndInform
                 foreach ((var floorNumber, var floorData) in floorDetails)
                 {
                     var xOffset = floorNumber % 2 * 950 + 50;
-                    var blobHeight = pairBlobHeights[floorNumber / 2];
+                    var blobHeight = floorNumber < 2 ? rowHeights.First : rowHeights.Second;
                     canvas.DrawRoundedRectangleOverlay(900, blobHeight, new PointF(xOffset, yOffset),
                         new RoundedRectangleOverlayStyle(OverlayColor, CornerRadius: 15));
 
@@ -390,8 +467,8 @@ internal abstract class HsrEndGameCardServiceBase : CardServiceBase<HsrEndInform
 
     private static int GetBlobHeight(HsrEndFloorDetail? data)
     {
-        if (data == null || data.IsFast) return 180;
+        if (data == null || data.IsFast) return QuickClearHeight;
         if (data.IsTierce) return 870;
-        return 600;
+        return RegularHeight;
     }
 }

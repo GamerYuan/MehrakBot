@@ -1,6 +1,7 @@
 ﻿#region
 
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Utility;
@@ -13,6 +14,7 @@ using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.GameRole;
 using Mehrak.GameApi.Shared;
 using Mehrak.Infrastructure.User;
+using Mehrak.Infrastructure.User.Extensions;
 using Mehrak.Infrastructure.User.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -74,12 +76,7 @@ public abstract class BaseApplicationService : IApplicationService
     {
         var serverRegion = GameEnumExtensions.RegionToServerString(game, region);
 
-        var entry = await m_UserContext.UserProfiles
-            .Where(p => p.UserId == (long)userId && p.LtUid == (long)ltuid)
-            .SelectMany(p => p.GameUids)
-            .Where(g => g.Game == game && g.Region == serverRegion)
-            .Select(g => g.GameUid)
-            .FirstOrDefaultAsync(cancellationToken);
+        var entry = await m_UserContext.GetGameUidAsync((long)userId, (long)ltuid, game, serverRegion, cancellationToken);
 
         return string.IsNullOrEmpty(entry) ? null : entry;
     }
@@ -266,11 +263,12 @@ public abstract class BaseAttachmentApplicationService : BaseApplicationService
 
     protected static string GetFileName(string serializedData, string extension, string gameUid, string? extraData = null)
     {
-        var input = extraData != null
-            ? $"{gameUid}_{serializedData}_{extraData}"
-            : $"{gameUid}_{serializedData}";
-        var hashBytes = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(input));
-        return $"{Convert.ToHexString(hashBytes).ToLowerInvariant()}.{extension}";
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(Encoding.UTF8.GetBytes(gameUid + "_"));
+        hash.AppendData(Encoding.UTF8.GetBytes(serializedData ?? string.Empty));
+        if (extraData != null)
+            hash.AppendData(Encoding.UTF8.GetBytes("_" + extraData));
+        return $"{Convert.ToHexStringLower(hash.GetHashAndReset())}.{extension}";
     }
 
     protected static string GetCardFileName<TData>(
@@ -292,7 +290,13 @@ public abstract class BaseAttachmentApplicationService : BaseApplicationService
             Data: data,
             EffectiveInputs: effectiveInputs);
 
-        return GetFileName(JsonSerializer.Serialize(fingerprint), "jpg", profile.GameUid);
+        // Hash the existing UID_JSON format without materializing the full payload on cache hits.
+        using var hash = SHA256.Create();
+        using var stream = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write);
+        stream.Write(Encoding.UTF8.GetBytes(profile.GameUid + "_"));
+        JsonSerializer.Serialize(stream, fingerprint);
+        stream.FlushFinalBlock();
+        return $"{Convert.ToHexStringLower(hash.Hash!)}.jpg";
     }
 
     protected async Task<bool> StoreAttachmentAsync(

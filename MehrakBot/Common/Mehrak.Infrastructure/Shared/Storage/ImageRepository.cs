@@ -1,5 +1,6 @@
 ﻿#region
 
+using System.Collections.Concurrent;
 using System.Text;
 using Amazon.S3;
 using Amazon.S3.Model;
@@ -21,6 +22,7 @@ public class ImageRepository : IImageRepository
     private readonly ILogger<ImageRepository> m_Logger;
     private readonly string m_Bucket;
     private readonly IMemoryCache m_ExistsCache;
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> m_Probes = new(StringComparer.Ordinal);
 
     public ImageRepository(IAmazonS3 s3, IOptions<S3StorageConfig> options, ILogger<ImageRepository> logger, IMemoryCache existsCache)
     {
@@ -79,14 +81,11 @@ public class ImageRepository : IImageRepository
             };
 
             using var response = await m_S3.GetObjectAsync(getReq, cancellationToken).ConfigureAwait(false);
-            MemoryStream stream = new();
 
             if ((int)response.HttpStatusCode >= 300) return Stream.Null;
             m_ExistsCache.Set(fileName, true, CreateExistsCacheOptions());
 
-            await response.ResponseStream.CopyToAsync(stream, cancellationToken).ConfigureAwait(false);
-            stream.Position = 0;
-            return stream;
+            return await S3DownloadBuffer.ReadAsync(response, cancellationToken).ConfigureAwait(false);
         }
         catch (AmazonS3Exception ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
@@ -117,10 +116,22 @@ public class ImageRepository : IImageRepository
             return exists;
         }
 
-        m_Logger.LogDebug("Checking if file exists in S3: {FileNameInDb}", fileName);
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var owner = m_Probes.GetOrAdd(fileName, pending);
+        if (owner != pending)
+        {
+            // Recheck the cache so invalidations are respected and a failed probe can be retried independently.
+            await owner.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (m_ExistsCache.TryGetValue(fileName, out exists))
+            {
+                m_Logger.LogDebug("File existence found in cache: {Exists}", exists);
+                return exists;
+            }
+        }
 
         try
         {
+            m_Logger.LogDebug("Checking if file exists in S3: {FileNameInDb}", fileName);
             var headReq = new GetObjectMetadataRequest
             {
                 BucketName = m_Bucket,
@@ -150,6 +161,14 @@ public class ImageRepository : IImageRepository
         {
             m_Logger.LogError(ex, "GetObjectMetadata failed for file {FileName} in bucket {Bucket}", fileName, m_Bucket);
             return false;
+        }
+        finally
+        {
+            if (owner == pending)
+            {
+                m_Probes.TryRemove(fileName, out _);
+                pending.SetResult();
+            }
         }
     }
 

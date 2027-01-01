@@ -24,6 +24,7 @@ public class ZzzTowerCardService : CardServiceBase<ZzzTowerData>
     private static readonly Color LocalBackgroundColor = Color.FromPixel(new Rgba32(69, 69, 69, 255));
     private const int DisplayEntryHeight = 200;
     private const int DisplayEntryWidth = 500;
+    private const int CardWidth = 2 * DisplayEntryWidth + 150;
 
     private readonly RichTextOptions m_DisplayScoreOptions;
     private readonly RichTextOptions m_DisplayRankOptions;
@@ -36,7 +37,8 @@ public class ZzzTowerCardService : CardServiceBase<ZzzTowerData>
             imageRepository,
             logger,
             metrics,
-            LoadFonts("Assets/Fonts/zzz.ttf", 48f, 28f, null, null))
+            LoadFonts("Assets/Fonts/zzz.ttf", 48f, 28f, null, null),
+            maxArtworkDownloads: 16)
     {
         m_DisplayScoreOptions = new RichTextOptions(Fonts.Title)
         {
@@ -72,10 +74,11 @@ public class ZzzTowerCardService : CardServiceBase<ZzzTowerData>
         }
     }
 
-    protected override Image<Rgba32> CreateBackground()
-    {
-        return new Image<Rgba32>(1, 1);
-    }
+    private static int CardHeight(int count) =>
+        540 + (int)Math.Ceiling(count / 2f) * DisplayEntryHeight;
+
+    protected override Image<Rgba32> CreateBackground(ICardGenerationContext<ZzzTowerData> context) =>
+        new(CardWidth, CardHeight(context.Data?.DisplayAvatarRankList?.Count ?? 0));
 
     public override async Task RenderCardAsync(
         Image<Rgba32> background,
@@ -95,25 +98,31 @@ public class ZzzTowerCardService : CardServiceBase<ZzzTowerData>
             .OrderByDescending(x => x.Score)
             .ToList();
 
+        // Entries retain their own scores and ranks. The request bag owns each read-only image once.
+        var images = new Dictionary<string, Task<Image<Rgba32>>>(StringComparer.Ordinal);
         var avatarTasks = sortedAvatars.Select(async x =>
         {
-            await using var stream = await ImageRepository.DownloadFileToStreamAsync(x.ToImageName(), cancellationToken);
-            var image = await Image.LoadAsync<Rgba32>(stream, cancellationToken);
-            var (level, rarity) = charMap.GetValueOrDefault(x.AvatarId, (0, 0));
-            var avatar = new ZzzAvatar(x.AvatarId, level, x.Rarity[0], rarity, image);
-            disposables.Add(avatar);
+            var key = x.ToImageName();
+            if (!images.TryGetValue(key, out var load))
+            {
+                load = LoadImageFromRepositoryAsync<Rgba32>(key, disposables, cancellationToken);
+                images.Add(key, load);
+            }
+
+            var image = await load;
+            var (level, rank) = charMap.GetValueOrDefault(x.AvatarId, (0, 0));
+            var avatar = new ZzzAvatar(x.AvatarId, level, x.Rarity[0], rank, image);
             return (x, avatar);
         });
 
-        var avatarImages = (await Task.WhenAll(avatarTasks)).ToList();
+        var avatarImages = await Task.WhenAll(avatarTasks);
 
-        const int width = 2 * DisplayEntryWidth + 150;
-        var height = 540 + (int)Math.Ceiling(context.Data.DisplayAvatarRankList.Count / 2f) * DisplayEntryHeight;
-
+        var height = CardHeight(context.Data.DisplayAvatarRankList.Count);
 
         background.Mutate(ctx =>
         {
-            ctx.Resize(width, height);
+            if (background.Width != CardWidth || background.Height != height)
+                ctx.Resize(CardWidth, height);
             var imageSize = ctx.GetCurrentSize();
 
             ctx.Paint(canvas =>
@@ -126,13 +135,13 @@ public class ZzzTowerCardService : CardServiceBase<ZzzTowerData>
                 }, "Endless Tower: Glory", Brushes.Solid(Color.White), null);
                 canvas.DrawText(new RichTextOptions(Fonts.Normal)
                 {
-                    Origin = new Vector2(width - 50, 70),
+                    Origin = new Vector2(CardWidth - 50, 70),
                     VerticalAlignment = VerticalAlignment.Bottom,
                     HorizontalAlignment = HorizontalAlignment.Right
                 }, $"{context.GameProfile.Nickname} · IK {context.GameProfile.Level}", Brushes.Solid(Color.White), null);
                 canvas.DrawText(new RichTextOptions(Fonts.Normal)
                 {
-                    Origin = new Vector2(width - 50, 100),
+                    Origin = new Vector2(CardWidth - 50, 100),
                     VerticalAlignment = VerticalAlignment.Bottom,
                     HorizontalAlignment = HorizontalAlignment.Right
                 }, $"{context.GameProfile.GameUid}", Brushes.Solid(Color.White), null);
@@ -202,7 +211,7 @@ public class ZzzTowerCardService : CardServiceBase<ZzzTowerData>
                 var yOffset = 420;
                 const int xOffset = 100 + DisplayEntryWidth;
 
-                for (var i = 0; i < avatarImages.Count; i++)
+                for (var i = 0; i < avatarImages.Length; i++)
                 {
                     var even = i % 2 == 0;
                     var (towerAvatar, avatar) = avatarImages[i];

@@ -1,13 +1,17 @@
 ﻿using System.Text.Json;
 using Mehrak.Application.Hsr.Anomaly;
 using Mehrak.Application.Shared.Abstractions;
+using Mehrak.Application.Shared.Renderers;
 using Mehrak.Application.Shared.Services.Types;
 using Mehrak.Application.Tests.TestUtils;
+using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.Hsr.Types;
 using Microsoft.Extensions.Logging;
 using Moq;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
 
 namespace Mehrak.Application.Tests.Hsr.Anomaly;
 
@@ -65,6 +69,49 @@ internal class HsrAnomalyCardServiceTests
         Assert.That(bytes, Is.Not.Empty);
         using var goldenStream = new MemoryStream(goldenImage);
         Assert.That(memStream, IsImage.IdenticalTo(goldenStream));
+    }
+
+    [Test]
+    public async Task RenderCardAsync_CancelQueuedRequest_LeavesOtherArtworkReadsRunning()
+    {
+        var json = await File.ReadAllTextAsync(Path.Combine(TestDataPath, "Anomaly_TestData_1.json"));
+        var data = JsonSerializer.Deserialize<HsrAnomalyInformation>(json)!;
+        var context = new BaseCardGenerationContext<HsrAnomalyInformation>(TestUserId, data, GetTestUserGameData());
+        var repository = new Mock<IImageRepository>(MockBehavior.Strict);
+        repository.Setup(x => x.DownloadFileToStreamAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string _, CancellationToken token) =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return Stream.Null;
+            });
+        var service = new HsrAnomalyCardService(repository.Object,
+            Mock.Of<ILogger<HsrAnomalyCardService>>(), CardBenchmarkMetrics.Create());
+
+        async Task RenderAsync(CancellationToken token)
+        {
+            using var background = new Image<Rgba32>(1, 1);
+            using var disposables = new DisposableBag();
+            await service.RenderCardAsync(background, context, disposables, token);
+        }
+
+        // Each card needs two avatars, a boss, a buff and a medal. The fifth card queues all five.
+        using var active = new CancellationTokenSource();
+        using var follower = new CancellationTokenSource();
+        var renders = Enumerable.Range(0, 5).Select(_ => RenderAsync(active.Token)).ToArray();
+        try
+        {
+            var waiting = RenderAsync(follower.Token);
+            await follower.CancelAsync();
+            await Assert.CatchAsync<OperationCanceledException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.That(repository.Invocations.Count, Is.EqualTo(20));
+            Assert.That(renders.All(render => !render.IsCompleted), Is.True);
+        }
+        finally
+        {
+            await active.CancelAsync();
+            foreach (var render in renders)
+                await Assert.CatchAsync<OperationCanceledException>(() => render.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
     }
 
     private static GameProfileDto GetTestUserGameData()

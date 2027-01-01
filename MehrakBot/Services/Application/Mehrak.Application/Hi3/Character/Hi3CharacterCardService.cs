@@ -107,20 +107,27 @@ internal class Hi3CharacterCardService : CharacterCardServiceBase<Hi3CharacterDe
             characterImage.Mutate(ctx => ctx.ApplyGradientFade(fadeStart, fadeEnd, EasingType.InCubic));
         }
 
-        var weaponImage = await LoadImageFromRepositoryAsync(
-            characterInformation.Weapon.ToImageName(), disposables, cancellationToken);
-
-        var stigmataTasks = characterInformation.Stigmatas
-            .Select(async (stigmata) =>
+        async Task<(Hi3Stigmata? Stigmata, Image? Image)[]> LoadStigmataAsync()
+        {
+            var tasks = characterInformation.Stigmatas.Select(async stigmata =>
             {
                 if (stigmata.Id == 0)
-                    return (Stigmata: default(Hi3Stigmata?), Image: default(Image));
+                    return (default(Hi3Stigmata?), default(Image));
 
                 var image = await LoadImageFromRepositoryAsync(stigmata.ToImageName(), disposables, cancellationToken);
-                return (Stigmata: (Hi3Stigmata?)stigmata, Image: image);
-            })
-            .ToArray();
-        var stigmataImages = await Task.WhenAll(stigmataTasks);
+                return (stigmata, image);
+            });
+            return await Task.WhenAll(tasks);
+        }
+
+        var weaponTask = LoadImageFromRepositoryAsync(
+            characterInformation.Weapon.ToImageName(), disposables, cancellationToken);
+        var stigmataTask = LoadStigmataAsync();
+
+        // Drain both loads before disposal, then propagate errors in the original weapon-first order.
+        await Task.WhenAll(weaponTask, stigmataTask).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        var weaponImage = await weaponTask;
+        var stigmataImages = await stigmataTask;
 
         background.Mutate(ctx =>
         {

@@ -3,6 +3,7 @@ using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Services.Types;
 using Mehrak.Application.Tests.TestUtils;
 using Mehrak.Application.Zzz.Tower;
+using Mehrak.Domain.Image;
 using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.Zzz.Types;
@@ -16,6 +17,7 @@ public class ZzzTowerCardServiceTests
 {
     private static string TestDataPath => Path.Combine(AppContext.BaseDirectory, "TestData", "Zzz");
 
+    private readonly Mock<IImageRepository> m_Repository = new(MockBehavior.Strict);
     private ZzzTowerCardService m_Service;
 
     private const string TestNickName = "Test";
@@ -25,8 +27,12 @@ public class ZzzTowerCardServiceTests
     [SetUp]
     public async Task Setup()
     {
+        var repository = S3TestHelper.Instance.ImageRepository;
+        m_Repository.Setup(x => x.DownloadFileToStreamAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string name, CancellationToken token) => repository.DownloadFileToStreamAsync(name, token));
+
         m_Service = new ZzzTowerCardService(
-            S3TestHelper.Instance.ImageRepository,
+            m_Repository.Object,
             Mock.Of<ILogger<ZzzTowerCardService>>(),
             CardBenchmarkMetrics.Create());
         await m_Service.InitializeAsync();
@@ -55,7 +61,11 @@ public class ZzzTowerCardServiceTests
         context.SetParameter("server", Server.Asia);
         context.SetParameter("charMap", charMap);
 
+        m_Repository.Invocations.Clear();
         var image = await m_Service.GetCardAsync(context);
+
+        foreach (var name in towerData.DisplayAvatarRankList.Select(x => x.ToImageName()).Distinct())
+            m_Repository.Verify(x => x.DownloadFileToStreamAsync(name, It.IsAny<CancellationToken>()), Times.Once);
 
         using var goldenImage = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Assets", "Zzz",
             "TestAssets", $"{Path.GetFileNameWithoutExtension(testData).Replace("TestData", "GoldenImage")}.jpg"));

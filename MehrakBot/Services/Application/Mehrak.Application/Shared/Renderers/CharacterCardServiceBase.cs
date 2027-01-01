@@ -20,6 +20,9 @@ namespace Mehrak.Application.Shared.Renderers;
 /// </summary>
 public abstract class CharacterCardServiceBase<TData> : CardServiceBase<TData>
 {
+    // Retain at most one four-character command's worth of stock portraits (~38 MiB).
+    private readonly StockImageCache m_StockPortraits = new(capacity: 4, maxPixels: 2_500_000);
+
     protected CharacterCardServiceBase(
         string cardTypeName,
         IImageRepository imageRepository,
@@ -94,6 +97,24 @@ public abstract class CharacterCardServiceBase<TData> : CardServiceBase<TData>
 
         portrait.Mutate(ctx => ApplyPortraitMutate(ctx, context.PortraitConfig));
         return portrait;
+    }
+
+    private protected async Task<(Image Portrait, bool IsStock)> LoadRepositoryPortraitAsync(
+        ICardGenerationContext<TData> context, Func<string> stockName, DisposableBag disposables,
+        CancellationToken cancellationToken)
+    {
+        var config = context.PortraitConfig;
+        if (context.PortraitImageStream is { } upload)
+        {
+            var custom = await LoadImageFromStreamAsync<Rgba32>(upload, disposables, cancellationToken);
+            custom.Mutate(ctx => ApplyPortraitMutate(ctx, config));
+            return (custom, false);
+        }
+
+        await using var stream = await OpenArtworkAsync(stockName(), cancellationToken);
+        var portrait = await m_StockPortraits.LoadAsync(stream, disposables, cancellationToken,
+            config?.TargetScale, config?.FlipX == true, image => image.Mutate(ctx => ApplyPortraitMutate(ctx, config)));
+        return (portrait, true);
     }
 
     private void ApplyPortraitMutate(IImageProcessingContext ctx, CharacterPortraitConfig? config)

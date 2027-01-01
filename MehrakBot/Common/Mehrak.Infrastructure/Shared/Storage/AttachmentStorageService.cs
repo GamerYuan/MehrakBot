@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using System.Buffers;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using Amazon.S3;
@@ -13,6 +14,8 @@ namespace Mehrak.Infrastructure.Shared.Storage;
 
 public sealed class AttachmentStorageService : IAttachmentStorageService
 {
+    private static readonly SearchValues<char> HexDigits = SearchValues.Create("0123456789abcdefABCDEF");
+
     private readonly IAmazonS3 m_S3;
     private readonly string m_Bucket;
     private readonly ILogger<AttachmentStorageService> m_Logger;
@@ -78,39 +81,31 @@ public sealed class AttachmentStorageService : IAttachmentStorageService
             Key = objectKey,
         };
 
-        MemoryStream stream = new();
+        MemoryStream stream;
 
         try
         {
             using var response = await m_S3.GetObjectAsync(getReq, cancellationToken).ConfigureAwait(false);
 
             if ((int)response.HttpStatusCode >= 300)
-            {
-                await stream.DisposeAsync().ConfigureAwait(false);
                 return null;
-            }
 
-            await response.ResponseStream.CopyToAsync(stream, cancellationToken).ConfigureAwait(false);
+            stream = await S3DownloadBuffer.ReadAsync(response, cancellationToken).ConfigureAwait(false);
         }
         catch (AmazonS3Exception ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
-            await stream.DisposeAsync().ConfigureAwait(false);
             return null;
         }
         catch (HttpIOException)
         {
             // Metadata exists (HEAD 200) but the backing data was reclaimed; treat as unavailable.
             m_Logger.LogDebug("Attachment {FileName} metadata exists but data is unavailable", storageFileName);
-            await stream.DisposeAsync().ConfigureAwait(false);
             return null;
         }
         catch (IOException)
         {
-            await stream.DisposeAsync().ConfigureAwait(false);
             return null;
         }
-
-        stream.Position = 0;
 
         if (stream.Length == 0)
         {
@@ -159,17 +154,21 @@ public sealed class AttachmentStorageService : IAttachmentStorageService
         if (!ReferenceEquals(storageFileName, safeName))
             return false;
 
+        const int expectedHashLength = 64;
         var span = safeName.AsSpan();
-        foreach (var ch in span)
+        if (span.Length < expectedHashLength ||
+            (span.Length > expectedHashLength && span[expectedHashLength] != '.') ||
+            span[..expectedHashLength].ContainsAnyExcept(HexDigits))
+            return false;
+
+        foreach (var ch in span[expectedHashLength..])
         {
             if (char.IsLetterOrDigit(ch) || ch is '.' or '-' or '_')
                 continue;
             return false;
         }
 
-        const int expectedHashLength = 64; // sha256 hash length in hex
-        var hashPart = safeName.Split('.')[0];
-        return hashPart.Length == expectedHashLength && hashPart.All(Uri.IsHexDigit);
+        return true;
     }
 
     private static string ResolveContentType(string? extension)

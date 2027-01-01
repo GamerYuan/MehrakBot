@@ -1,4 +1,5 @@
-﻿using Mehrak.Infrastructure.User;
+﻿using Mehrak.Domain.Shared.Enums;
+using Mehrak.Infrastructure.User;
 using Mehrak.Infrastructure.User.Extensions;
 using Mehrak.Infrastructure.User.Models;
 using Microsoft.EntityFrameworkCore;
@@ -202,6 +203,137 @@ public class PostgreSqlUserProfileConcurrencyTests
             Assert.That(stored.Select(profile => profile.ProfileId).Distinct().Count(), Is.EqualTo(2));
             Assert.That(stored.Single(profile => profile.LtUid == 444).ProfileId, Is.EqualTo(2));
         });
+    }
+
+    [Test]
+    public async Task GetAuthenticationUserAsync_DistinguishesMissingUsersAndProfilesAndReadsCurrentCredentials()
+    {
+        await using var reader = CreateContext();
+        await using var writer = CreateContext();
+        var profile = await writer.UserProfiles.SingleAsync(p => p.LtUid == 222);
+
+        Assert.That(await reader.GetAuthenticationUserAsync(200, 2), Is.Null);
+        var missing = await reader.GetAuthenticationUserAsync(100, 4);
+        Assert.That(missing, Is.Not.Null);
+        Assert.That(missing.Profiles, Is.Empty);
+
+        var user = await reader.GetAuthenticationUserAsync(100, 2);
+        Assert.That(user, Is.Not.Null);
+        Assert.That(user.Id, Is.EqualTo(100UL));
+        var selected = user.Profiles!.Single();
+        Assert.That(selected.Id, Is.EqualTo(profile.Id));
+        Assert.That(selected.ProfileId, Is.EqualTo(2));
+        Assert.That(selected.LtUid, Is.EqualTo(222UL));
+        Assert.That(selected.LToken, Is.EqualTo("cipher-two"));
+
+        profile.LToken = "rotated-cipher";
+        await writer.SaveChangesAsync();
+        var refreshed = await reader.GetAuthenticationUserAsync(100, 2);
+        Assert.That(refreshed!.Profiles!.Single().LToken, Is.EqualTo("rotated-cipher"));
+        Assert.That(reader.ChangeTracker.Entries(), Is.Empty);
+    }
+
+    [Test]
+    public async Task GetGameUidAsync_ScopesStoredValueByUserAccountGameAndRegion()
+    {
+        await using var context = CreateContext();
+        var profiles = await context.UserProfiles.ToDictionaryAsync(profile => profile.LtUid);
+        var other = new UserProfileModel { ProfileId = 1, LtUid = 111 };
+        context.Users.Add(new UserModel { Id = 200, Timestamp = DateTime.UtcNow, Profiles = [other] });
+        context.GameUids.AddRange(
+            new ProfileGameUid { UserProfile = other, Game = Game.Genshin, Region = "Asia", GameUid = "other" },
+            new ProfileGameUid { UserProfile = profiles[222], Game = Game.Genshin, Region = "Asia", GameUid = "second" },
+            new ProfileGameUid { UserProfile = profiles[111], Game = Game.HonkaiStarRail, Region = "Asia", GameUid = "rail" },
+            new ProfileGameUid { UserProfile = profiles[111], Game = Game.Genshin, Region = "Europe", GameUid = "eu" },
+            new ProfileGameUid { UserProfile = profiles[111], Game = Game.Genshin, Region = "Asia", GameUid = "00123" });
+        await context.SaveChangesAsync();
+
+        Assert.That(await context.GetGameUidAsync(100, 111, Game.Genshin, "Asia"), Is.EqualTo("00123"));
+        Assert.That(await context.GetGameUidAsync(200, 111, Game.Genshin, "Asia"), Is.EqualTo("other"));
+        Assert.That(await context.GetGameUidAsync(200, 222, Game.Genshin, "Asia"), Is.Null);
+        Assert.That(await context.GetGameUidAsync(100, 333, Game.Genshin, "Asia"), Is.Null);
+        Assert.That(await context.GetGameUidAsync(100, 111, Game.ZenlessZoneZero, "Asia"), Is.Null);
+        Assert.That(await context.GetGameUidAsync(100, 111, Game.Genshin, "America"), Is.Null);
+    }
+
+    [Test]
+    public async Task GetLastUsedRegionAsync_ScopesRegionByProfileRowAndGame()
+    {
+        await using var context = CreateContext();
+        var ids = await context.UserProfiles.ToDictionaryAsync(profile => profile.LtUid, profile => profile.Id);
+        context.Regions.AddRange(
+            new ProfileRegion { ProfileId = ids[111], Game = Game.Genshin, Region = "Europe" },
+            new ProfileRegion { ProfileId = ids[222], Game = Game.HonkaiStarRail, Region = "America" },
+            new ProfileRegion { ProfileId = ids[222], Game = Game.Genshin, Region = "Asia" });
+        await context.SaveChangesAsync();
+
+        Assert.That(await context.GetLastUsedRegionAsync(ids[222], Game.Genshin), Is.EqualTo("Asia"));
+        Assert.That(await context.GetLastUsedRegionAsync(ids[111], Game.Genshin), Is.EqualTo("Europe"));
+        Assert.That(await context.GetLastUsedRegionAsync(ids[111], Game.HonkaiStarRail), Is.Null);
+        Assert.That(await context.GetLastUsedRegionAsync(ids[333], Game.Genshin), Is.Null);
+    }
+
+    [Test]
+    public async Task ProfileReads_ReflectChangesCommittedByAnotherContext()
+    {
+        await using var reader = CreateContext();
+        await using var writer = CreateContext();
+        var id = (await ReadProfileAsync()).Id;
+        var uid = new ProfileGameUid { ProfileId = id, Game = Game.Genshin, Region = "Asia", GameUid = "first" };
+        var region = new ProfileRegion { ProfileId = id, Game = Game.Genshin, Region = "Asia" };
+        writer.GameUids.Add(uid);
+        writer.Regions.Add(region);
+        await writer.SaveChangesAsync();
+
+        Assert.That(await reader.GetGameUidAsync(100, 111, Game.Genshin, "Asia"), Is.EqualTo("first"));
+        Assert.That(await reader.GetLastUsedRegionAsync(id, Game.Genshin), Is.EqualTo("Asia"));
+
+        uid.GameUid = "second";
+        region.Region = "Europe";
+        await writer.SaveChangesAsync();
+
+        Assert.That(await reader.GetGameUidAsync(100, 111, Game.Genshin, "Asia"), Is.EqualTo("second"));
+        Assert.That(await reader.GetLastUsedRegionAsync(id, Game.Genshin), Is.EqualTo("Europe"));
+    }
+
+    [Test]
+    public async Task ProfileReads_UseTheCallingContextsModel()
+    {
+        await using var postgres = CreateContext();
+        var profileId = (await ReadProfileAsync()).Id;
+        await using var sqlite = new UserDbContext(new DbContextOptionsBuilder<UserDbContext>()
+            .UseSqlite("Data Source=:memory:")
+            .Options);
+        await sqlite.Database.OpenConnectionAsync();
+        await sqlite.Database.EnsureCreatedAsync();
+
+        var user = CreateUser();
+        var profile = user.Profiles.Single(p => p.LtUid == 111);
+        user.Profiles = [profile];
+        profile.Id = profileId;
+        profile.GameUids.Add(new ProfileGameUid { Game = Game.Genshin, Region = "Asia", GameUid = "00123" });
+        profile.LastUsedRegions.Add(new ProfileRegion { Game = Game.Genshin, Region = "Asia" });
+        sqlite.Users.Add(user);
+        await sqlite.SaveChangesAsync();
+
+        Assert.That((await postgres.GetAuthenticationUserAsync(100, 2))!.Profiles, Is.Not.Empty);
+        Assert.That((await sqlite.GetAuthenticationUserAsync(100, 2))!.Profiles, Is.Empty);
+        Assert.That(await postgres.GetGameUidAsync(100, 111, Game.Genshin, "Asia"), Is.Null);
+        Assert.That(await sqlite.GetGameUidAsync(100, 111, Game.Genshin, "Asia"), Is.EqualTo("00123"));
+        Assert.That(await sqlite.GetLastUsedRegionAsync(profileId, Game.Genshin), Is.EqualTo("Asia"));
+        Assert.That(await postgres.GetLastUsedRegionAsync(profileId, Game.Genshin), Is.Null);
+    }
+
+    [Test]
+    public async Task ProfileReads_HonorCancellation()
+    {
+        await using var context = CreateContext();
+        var cancelled = new CancellationToken(canceled: true);
+
+        await Assert.CatchAsync<OperationCanceledException>(() =>
+            context.GetGameUidAsync(100, 111, Game.Genshin, "Asia", cancelled));
+        await Assert.CatchAsync<OperationCanceledException>(() =>
+            context.GetLastUsedRegionAsync(1, Game.Genshin, cancelled));
     }
 
     private UserDbContext CreateContext()

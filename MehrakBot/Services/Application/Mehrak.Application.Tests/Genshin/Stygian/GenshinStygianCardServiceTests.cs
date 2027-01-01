@@ -1,10 +1,13 @@
 ﻿#region
 
+using System.Security.Cryptography;
 using System.Text.Json;
 using Mehrak.Application.Genshin.Stygian;
 using Mehrak.Application.Shared.Abstractions;
 using Mehrak.Application.Shared.Services.Types;
 using Mehrak.Application.Tests.TestUtils;
+using Mehrak.Domain.Image;
+using Mehrak.Domain.Shared.Common;
 using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.User.Models;
 using Mehrak.GameApi.Genshin.Types;
@@ -78,6 +81,47 @@ public class GenshinStygianCardServiceTests
         Assert.That(bytes, Is.Not.Empty);
         using var goldenStream = new MemoryStream(goldenImage);
         Assert.That(memoryStream, IsImage.IdenticalTo(goldenStream));
+    }
+
+    [Test]
+    public async Task GetCardAsync_BossArtworkChangedUnderSameKey_UsesCurrentBytes()
+    {
+        var data = JsonSerializer.Deserialize<StygianData>(
+            await File.ReadAllTextAsync(Path.Combine(TestDataPath, "Genshin", "Stygian_TestData_1.json")))!;
+        var context = new BaseCardGenerationContext<StygianData>(TestUserId, data, GetTestUserGameData());
+        context.SetParameter("server", Server.Asia);
+        var bosses = data.Single.Challenge!.Select(x => x.Monster.ToImageName()).ToArray();
+        var images = S3TestHelper.Instance.ImageRepository;
+        var repository = new Mock<IImageRepository>(MockBehavior.Strict);
+        var replacement = bosses[0];
+        repository.Setup(x => x.DownloadFileToStreamAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string name, CancellationToken token) =>
+                images.DownloadFileToStreamAsync(name == bosses[0] ? replacement : name, token));
+        var service = new GenshinStygianCardService(repository.Object,
+            Mock.Of<ILogger<GenshinStygianCardService>>(), CardBenchmarkMetrics.Create());
+        await service.InitializeAsync();
+
+        async Task<byte[]> RenderAsync()
+        {
+            await using var stream = await service.GetCardAsync(context);
+            return await SHA256.HashDataAsync(stream);
+        }
+
+        var original = await RenderAsync();
+        var concurrent = await Task.WhenAll(RenderAsync(), RenderAsync());
+        foreach (var digest in concurrent)
+            Assert.That(digest, Is.EqualTo(original));
+
+        replacement = bosses[1];
+        Assert.That(await RenderAsync(), Is.Not.EqualTo(original));
+        replacement = bosses[0];
+        Assert.That(await RenderAsync(), Is.EqualTo(original));
+        repository.Verify(x => x.DownloadFileToStreamAsync(bosses[0], It.IsAny<CancellationToken>()), Times.Exactly(5));
+
+        repository.Setup(x => x.DownloadFileToStreamAsync(bosses[0], It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ImageNotFoundException(bosses[0]));
+        var error = await Assert.ThrowsAsync<ImageNotFoundException>(() => RenderAsync());
+        Assert.That(error.FileName, Is.EqualTo(bosses[0]));
     }
 
     private static GameProfileDto GetTestUserGameData()

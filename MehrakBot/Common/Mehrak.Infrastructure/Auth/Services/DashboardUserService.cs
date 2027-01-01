@@ -24,21 +24,11 @@ public class DashboardUserService : IDashboardUserService
     {
         m_Logger.LogInformation("Fetching dashboard user summaries.");
 
-        // Get all unique DiscordIds that have permissions
-        var discordIds = await m_Db.DashboardPermissions
-            .Select(p => p.DiscordId)
-            .Distinct()
-            .ToListAsync(ct);
-
-        var result = new List<DashboardUserSummaryDto>();
-
-        foreach (var discordId in discordIds)
+        var users = await LoadUserPermissionsAsync(ct);
+        var result = new List<DashboardUserSummaryDto>(users.Count);
+        foreach (var (discordId, permissions) in users)
         {
-            var permissions = await m_Db.DashboardPermissions
-                .Where(p => p.DiscordId == discordId)
-                .Select(p => p.Permission)
-                .ToListAsync(ct);
-
+            ct.ThrowIfCancellationRequested();
             var isSuperAdmin = permissions.Contains("superadmin", StringComparer.OrdinalIgnoreCase);
             var isRootUser = permissions.Contains("rootuser", StringComparer.OrdinalIgnoreCase);
 
@@ -66,6 +56,37 @@ public class DashboardUserService : IDashboardUserService
         return result
             .OrderBy(u => u.DiscordUserId)
             .ToList();
+    }
+
+    private sealed record UserPermissions(long DiscordId, string[] Permissions);
+
+    private async Task<List<UserPermissions>> LoadUserPermissionsAsync(CancellationToken ct)
+    {
+        // Keep the individual lookup inside the query. A flat scan or join can return
+        // game permissions in a different order from the per-user PostgreSQL lookup.
+        if (m_Db.Database.IsNpgsql())
+        {
+            return await m_Db.Database.SqlQueryRaw<UserPermissions>("""
+                SELECT u."DiscordId", ARRAY(
+                    SELECT p."Permission" FROM "DashboardPermissions" p WHERE p."DiscordId" = u."DiscordId"
+                ) AS "Permissions"
+                FROM (SELECT DISTINCT "DiscordId" FROM "DashboardPermissions") u
+                """).ToListAsync(ct);
+        }
+
+        // Providers without PostgreSQL arrays retain the original lookup order.
+        var ids = await m_Db.DashboardPermissions.Select(p => p.DiscordId).Distinct().ToListAsync(ct);
+        var users = new List<UserPermissions>(ids.Count);
+        foreach (var id in ids)
+        {
+            var permissions = await m_Db.DashboardPermissions
+                .Where(p => p.DiscordId == id)
+                .Select(p => p.Permission)
+                .ToArrayAsync(ct);
+            users.Add(new UserPermissions(id, permissions));
+        }
+
+        return users;
     }
 
     public async Task<DashboardUserSummaryDto?> GetDashboardUserByDiscordIdAsync(long discordUserId, CancellationToken ct = default)

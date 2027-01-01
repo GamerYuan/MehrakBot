@@ -1,5 +1,6 @@
 ﻿#region
 
+using System.Collections.Concurrent;
 using System.Numerics;
 using Mehrak.Application.Shared.Renderers.Extensions;
 using SixLabors.Fonts;
@@ -45,6 +46,8 @@ public record CharacterModuleStyle(
 public class CharacterModuleRenderer
 {
     private readonly CharacterModuleStyle m_Style;
+    private readonly Font[] m_NameFonts;
+    private readonly ConcurrentDictionary<string, FontRectangle> m_LevelBounds = new(1, 4, StringComparer.Ordinal);
 
     // Constants
     public static readonly Size DefaultCanvasSize = new(330, 250);
@@ -71,6 +74,7 @@ public class CharacterModuleRenderer
     public CharacterModuleRenderer(CharacterModuleStyle style)
     {
         m_Style = style;
+        m_NameFonts = [style.Fonts.Normal, style.Fonts.Medium, style.Fonts.Small, style.Fonts.Tiny];
     }
 
     public void Render(DrawingCanvas canvas, CharacterModuleData data, Point position, Color? borderColor = null)
@@ -259,7 +263,6 @@ public class CharacterModuleRenderer
 
         var rectangle = new Rectangle(0, height - LevelOverlaySize.Height,
             LevelOverlaySize.Width, LevelOverlaySize.Height);
-        var levelTextY = height - LevelOverlaySize.Height / 2;
 
         region.Fill(Brushes.Solid(m_Style.RarityColors[data.Rarity - 1]));
         region.DrawImage(data.AvatarImage, data.AvatarImage.Bounds, new RectangleF(Point.Empty, data.AvatarImage.Size), KnownResamplers.Bicubic);
@@ -298,12 +301,7 @@ public class CharacterModuleRenderer
         }
         region.Restore();
 
-        var levelText = $"Lv. {data.Level}";
-        var levelRect = TextMeasurer.MeasureBounds(levelText, new TextOptions(m_Style.Fonts.Small!));
-        region.DrawText(new RichTextOptions(m_Style.Fonts.Small!)
-        {
-            Origin = new Vector2((width - levelRect.Width) / 2, levelTextY - levelRect.Height / 2),
-        }, levelText, Brushes.Solid(m_Style.LevelTextColor), null);
+        DrawLevel(region, data.Level, AvatarSize);
     }
 
     private void DrawWeapon(DrawingCanvas canvas, WeaponModuleData weapon, Point position)
@@ -318,7 +316,6 @@ public class CharacterModuleRenderer
 
         var rectangle = new Rectangle(0, height - LevelOverlaySize.Height,
             LevelOverlaySize.Width, LevelOverlaySize.Height);
-        var levelTextY = height - LevelOverlaySize.Height / 2;
 
         region.Fill(Brushes.Solid(m_Style.RarityColors[weapon.Rarity - 1]), new Rectangle(0, 0, width, height));
         region.DrawImage(weapon.WeaponImage, weapon.WeaponImage.Bounds,
@@ -353,11 +350,18 @@ public class CharacterModuleRenderer
         }
         region.Restore();
 
-        var levelText = $"Lv. {weapon.Level}";
-        var levelRect = TextMeasurer.MeasureBounds(levelText, new TextOptions(m_Style.Fonts.Small!));
-        region.DrawText(new RichTextOptions(m_Style.Fonts.Small!)
+        DrawLevel(region, weapon.Level, WeaponSize);
+    }
+
+    private void DrawLevel(DrawingCanvas region, int level, Size size)
+    {
+        var levelText = $"Lv. {level}";
+        var levelRect = m_LevelBounds.GetOrAdd(levelText,
+            static (text, font) => TextMeasurer.MeasureBounds(text, new TextOptions(font)), m_Style.Fonts.Small);
+        var levelTextY = size.Height - LevelOverlaySize.Height / 2;
+        region.DrawText(new RichTextOptions(m_Style.Fonts.Small)
         {
-            Origin = new Vector2((width - levelRect.Width) / 2, levelTextY - levelRect.Height / 2),
+            Origin = new Vector2((size.Width - levelRect.Width) / 2, levelTextY - levelRect.Height / 2),
         }, levelText, Brushes.Solid(m_Style.LevelTextColor), null);
     }
 
@@ -365,11 +369,10 @@ public class CharacterModuleRenderer
     {
         var nameCenter = GetNameCenter();
         var nameAreaWidth = GetNameAreaWidth();
-        var fonts = new[] { m_Style.Fonts.Normal, m_Style.Fonts.Medium, m_Style.Fonts.Small, m_Style.Fonts.Tiny };
         Font? chosenFont = null;
         FontRectangle textSize = default;
 
-        foreach (var font in fonts)
+        foreach (var font in m_NameFonts)
         {
             var measureOptions = new RichTextOptions(font)
             {
@@ -387,7 +390,7 @@ public class CharacterModuleRenderer
             }
         }
 
-        chosenFont ??= fonts[^1];
+        chosenFont ??= m_NameFonts[^1];
 
         var drawOptions = new RichTextOptions(chosenFont)
         {

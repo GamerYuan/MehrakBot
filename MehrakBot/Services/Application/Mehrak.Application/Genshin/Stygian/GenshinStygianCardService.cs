@@ -11,6 +11,7 @@ using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.Shared.Utility;
 using Mehrak.Domain.User.Abstractions;
 using Mehrak.GameApi.Genshin.Types;
+using Mehrak.Infrastructure.Shared.Storage;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
@@ -24,7 +25,15 @@ namespace Mehrak.Application.Genshin.Stygian;
 
 public class GenshinStygianCardService : CardServiceBase<StygianData>
 {
+    // One lineup of three bosses, at most 10.2 MiB of encoded bytes and transformed pixels.
+    private const int MonsterCapacity = 3;
+    private const int MaxMonsterBytes = 2 * 1024 * 1024;
+    private const int MaxMonsterPixels = 600 * 600;
+    private readonly Queue<PreparedMonster> m_Monsters = new(MonsterCapacity);
+    private readonly Lock m_MonsterLock = new();
     private Image<Rgba32>[] m_DifficultyLogo = [];
+
+    private sealed record PreparedMonster(byte[] Source, Size Size, Rgba32[] Pixels);
 
     public GenshinStygianCardService(IImageRepository imageRepository, ILogger<GenshinStygianCardService> logger, IApplicationMetrics metrics)
         : base(
@@ -33,7 +42,9 @@ public class GenshinStygianCardService : CardServiceBase<StygianData>
             logger,
             metrics,
             LoadFonts("Assets/Fonts/genshin.ttf", titleSize: 40, normalSize: 28, smallSize: null))
-    { }
+    {
+        ArtworkReader = new QueuedImageReader(imageRepository, maxConcurrency: 24);
+    }
 
     public override async Task LoadStaticResourcesAsync(CancellationToken cancellationToken = default)
     {
@@ -60,43 +71,34 @@ public class GenshinStygianCardService : CardServiceBase<StygianData>
         var stygianInfo = context.Data;
 
         var stygianData = stygianInfo.Single;
-        // ponytail: parallel avatar image loads, was sequential ToAsyncEnumerable
         var avatarItems = stygianData.Challenge!
             .SelectMany(x => x.Teams).DistinctBy(x => x.AvatarId).ToList();
-        var avatarTasks = avatarItems.Select(async x =>
-        {
-            await using var stream = await ImageRepository.DownloadFileToStreamAsync(x.ToImageName(), cancellationToken);
-            var image = await Image.LoadAsync(stream, cancellationToken);
-            var avatar = new GenshinAvatar(x.AvatarId, x.Level, x.Rarity, x.Rank, image);
-            disposables.Add(avatar);
-            return avatar;
-        }).ToList();
-        await Task.WhenAll(avatarTasks);
-        var avatarImages = avatarTasks.ToDictionary(t => t.Result, t => t.Result, GenshinAvatarIdComparer.Instance);
-
-        // ponytail: parallel best avatar image loads, was sequential ToAsyncEnumerable
         var bestAvatarItems = stygianData.Challenge!.SelectMany(x => x.BestAvatar)
             .DistinctBy(x => x.AvatarId).ToList();
-        var bestAvatarTasks = bestAvatarItems.Select(async x =>
+        var monsterItems = stygianData.Challenge!.Select(x => x.Monster).ToList();
+
+        var avatars = Task.WhenAll(avatarItems.Select(async x =>
+        {
+            var image = await LoadImageFromRepositoryAsync(x.ToImageName(), disposables, cancellationToken);
+            return new GenshinAvatar(x.AvatarId, x.Level, x.Rarity, x.Rank, image);
+        }));
+        var bestAvatars = Task.WhenAll(bestAvatarItems.Select(async x =>
         {
             var image = await LoadImageFromRepositoryAsync(x.ToImageName(), disposables, cancellationToken);
             image.Mutate(i => i.Resize(100, 0, KnownResamplers.Bicubic));
             return (x.AvatarId, Image: image);
-        }).ToList();
-        await Task.WhenAll(bestAvatarTasks);
-        var bestAvatarImages = bestAvatarTasks.ToDictionary(t => t.Result.AvatarId, t => t.Result.Image);
-
-        // ponytail: parallel monster image loads, was sequential ToAsyncEnumerable
-        var monsterItems = stygianData.Challenge!.Select(x => x.Monster).ToList();
-        var monsterTasks = monsterItems.Select(async x =>
+        }));
+        var monsters = Task.WhenAll(monsterItems.Select(async x =>
         {
-            var image = await LoadImageFromRepositoryAsync(x.ToImageName(), disposables, cancellationToken);
+            var image = await LoadMonsterAsync(x.ToImageName(), disposables, cancellationToken);
             return (x.MonsterId, Image: image);
-        }).ToList();
-        await Task.WhenAll(monsterTasks);
-        var monsterImages = monsterTasks.ToDictionary(t => t.Result.MonsterId, t => t.Result.Image);
+        }));
 
-        var lookup = avatarImages.GetAlternateLookup<int>();
+        // Finish every load before disposing any images, then report failures in the original order.
+        await Task.WhenAll(avatars, bestAvatars, monsters).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        var avatarImages = (await avatars).ToDictionary(x => x.AvatarId);
+        var bestAvatarImages = (await bestAvatars).ToDictionary(x => x.AvatarId, x => x.Image);
+        var monsterImages = (await monsters).ToDictionary(x => x.MonsterId, x => x.Image);
 
         var tzi = context.GetParameter<Server>("server").GetTimeZoneInfo();
 
@@ -151,17 +153,8 @@ public class GenshinStygianCardService : CardServiceBase<StygianData>
                 {
                     var challenge = stygianData.Challenge[i];
                     var yOffset = 170 + i * 320;
-                    var originalMonsterImage = monsterImages[challenge.Monster.MonsterId];
-                    var processedMonsterImage = originalMonsterImage.Clone(ctx =>
-                    {
-                        ctx.Resize(0, 600, KnownResamplers.Bicubic);
-                        ctx.ApplyGradientFade(0.65f, EasingType.InQuint);
-                        ctx.Transform(new AffineTransformBuilder().AppendTranslation(new PointF(-100, -125)));
-                    });
-                    disposables.Add(processedMonsterImage);
-
                     DrawChallengeImage(canvas, new Point(50, yOffset), challenge,
-                        challenge.Teams.Select(x => lookup[x.AvatarId]), processedMonsterImage);
+                        challenge.Teams.Select(x => avatarImages[x.AvatarId]), monsterImages[challenge.Monster.MonsterId]);
 
                     for (var j = 0; j < challenge.BestAvatar.Count; j++)
                     {
@@ -196,6 +189,75 @@ public class GenshinStygianCardService : CardServiceBase<StygianData>
                 );
             });
         });
+    }
+
+    // A repository key may point to replacement artwork. Only exact matches can skip decoding.
+    private PreparedMonster? FindMonster(ReadOnlySpan<byte> source)
+    {
+        foreach (var monster in m_Monsters)
+            if (source.SequenceEqual(monster.Source))
+                return monster;
+
+        return null;
+    }
+
+    private async Task<Image> LoadMonsterAsync(string name, DisposableBag disposables, CancellationToken cancellationToken)
+    {
+        byte[]? source = null;
+        Image image;
+        await using (var stream = await OpenArtworkAsync(name, cancellationToken))
+        {
+            if (stream is MemoryStream memory && memory.GetType() == typeof(MemoryStream) &&
+                memory.CanSeek && memory.Position == 0 && memory.Length is > 0 and <= MaxMonsterBytes)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Queued readers receive a private stream without access to the shared buffer.
+                if (!memory.TryGetBuffer(out var buffer))
+                {
+                    source = memory.ToArray();
+                    buffer = source;
+                }
+
+                PreparedMonster? cached;
+                lock (m_MonsterLock)
+                    cached = FindMonster(buffer);
+                if (cached != null)
+                {
+                    var copy = Image.LoadPixelData<Rgba32>(cached.Pixels, cached.Size.Width, cached.Size.Height);
+                    disposables.Add(copy);
+                    return copy;
+                }
+
+                source ??= buffer.ToArray();
+            }
+
+            image = await LoadImageFromStreamAsync(stream, disposables, cancellationToken);
+        }
+
+        image.Mutate(ctx =>
+        {
+            ctx.Resize(0, 600, KnownResamplers.Bicubic);
+            ctx.ApplyGradientFade(0.65f, EasingType.InQuint);
+            ctx.Transform(new AffineTransformBuilder().AppendTranslation(new PointF(-100, -125)));
+        });
+
+        if (source != null && image is Image<Rgba32> rgba && rgba.Frames.Count == 1 &&
+            (long)rgba.Width * rgba.Height <= MaxMonsterPixels)
+        {
+            lock (m_MonsterLock)
+            {
+                if (FindMonster(source) == null)
+                {
+                    var pixels = GC.AllocateUninitializedArray<Rgba32>(rgba.Width * rgba.Height);
+                    rgba.CopyPixelDataTo(pixels);
+                    if (m_Monsters.Count == MonsterCapacity)
+                        m_Monsters.Dequeue();
+                    m_Monsters.Enqueue(new PreparedMonster(source, rgba.Size, pixels));
+                }
+            }
+        }
+
+        return image;
     }
 
     private void DrawChallengeImage(DrawingCanvas canvas, Point location, Challenge data, IEnumerable<GenshinAvatar> teamAvatars, Image monsterImage)

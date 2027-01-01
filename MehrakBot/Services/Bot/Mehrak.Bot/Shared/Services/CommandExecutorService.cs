@@ -1,17 +1,21 @@
 ﻿#region
 
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Mehrak.Bot.Shared.Abstractions;
 using Mehrak.Bot.Shared.Extensions;
+using Mehrak.Bot.Shared.Models;
 using Mehrak.Domain.Command.Models;
 using Mehrak.Domain.Image;
-using Mehrak.Domain.Protobuf;
 using Mehrak.Domain.Shared.Enums;
 using Mehrak.Domain.Shared.Services;
+using Mehrak.Infrastructure.Shared.Storage;
 using Mehrak.Infrastructure.User;
 using Microsoft.Extensions.Logging;
 using NetCord;
 using NetCord.Rest;
 using NetCord.Services;
+using ApplicationService = Mehrak.Domain.Protobuf.ApplicationService;
 
 #endregion
 
@@ -30,6 +34,12 @@ public interface ICommandExecutorService
 
 internal class CommandExecutorService : CommandExecutorServiceBase
 {
+    private const int MaxConcurrentDownloads = 5;
+
+    // The presenter supplies a fixed set of icon keys. Unrelated icons never wait for each other.
+    private static readonly ConditionalWeakTable<IImageRepository, ConcurrentDictionary<string, QueuedImageReader>>
+        IconReaders = new();
+
     private readonly IAttachmentStorageService m_AttachmentService;
     private readonly IImageRepository m_ImageRepository;
 
@@ -97,11 +107,13 @@ internal class CommandExecutorService : CommandExecutorServiceBase
 
                     Parameters.Add("server", server);
                 }
-
-                await UpdateLastUsedServerAsync(authResult.User, profile, game, server);
+                else
+                {
+                    await UpdateLastUsedServerAsync(authResult.User, profile, game, server);
+                }
             }
 
-            List<IDisposable> disposable = [];
+            Stream?[] streams = [];
 
             try
             {
@@ -113,32 +125,24 @@ internal class CommandExecutorService : CommandExecutorServiceBase
                     var presentation = CommandOutcomePresenter.Present(commandResult.Outcome, Context.Interaction.User.Id);
                     var message = presentation.ToMessage();
 
-                    var attachments = presentation.Attachments;
-
-                    foreach (var attachment in attachments)
+                    var attachments = presentation.Attachments.ToArray();
+                    var isNotes = commandResult.Outcome is GenshinNotesOutcome or HsrNotesOutcome or ZzzNotesOutcome;
+                    streams = new Stream?[attachments.Length];
+                    if (attachments.Length == 1)
+                        streams[0] = await DownloadAsync(attachments[0], isNotes);
+                    else if (attachments.Length > 1)
                     {
-                        Stream? stream = null;
-                        if (attachment.SourceType == Domain.Command.Models.AttachmentSourceType.ImageStorage)
-                        {
-                            try
-                            {
-                                stream = await m_ImageRepository.DownloadFileToStreamAsync(attachment.StorageFileName ?? attachment.FileName);
-                            }
-                            catch (Exception ex)
-                            {
-                                Logger.LogError(ex, "Failed to download image {FileName} from ImageRepository",
-                                    attachment.StorageFileName ?? attachment.FileName);
-                            }
-                        }
-                        else
-                        {
-                            var downloadResult = await m_AttachmentService.DownloadAsync(attachment.StorageFileName ?? attachment.FileName);
-                            stream = downloadResult?.Content;
-                        }
+                        // Keep ownership by index even when another download fails.
+                        await Parallel.ForAsync(0, attachments.Length,
+                            new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentDownloads },
+                            async (i, _) => streams[i] = await DownloadAsync(attachments[i], isNotes));
+                    }
 
-                        if (stream != null)
+                    for (var i = 0; i < attachments.Length; i++)
+                    {
+                        var attachment = attachments[i];
+                        if (streams[i] is { } stream)
                         {
-                            disposable.Add(stream);
                             message.AddAttachments(new AttachmentProperties(attachment.FileName, stream));
                         }
                         else
@@ -186,7 +190,8 @@ internal class CommandExecutorService : CommandExecutorServiceBase
             }
             finally
             {
-                disposable.ForEach(x => x.Dispose());
+                foreach (var stream in streams)
+                    stream?.Dispose();
             }
         }
         else if (authResult.Status == AuthStatus.Failure)
@@ -205,6 +210,29 @@ internal class CommandExecutorService : CommandExecutorServiceBase
                 await authResult.Context!.Interaction.SendFollowupMessageAsync(message);
             else
                 await authResult.Context!.Interaction.SendResponseAsync(InteractionCallback.Message(message));
+        }
+    }
+
+    private async Task<Stream?> DownloadAsync(IPresentationAttachment attachment, bool isNotes)
+    {
+        var key = attachment.StorageFileName ?? attachment.FileName;
+        if (attachment.SourceType != Domain.Command.Models.AttachmentSourceType.ImageStorage)
+            return (await m_AttachmentService.DownloadAsync(key))?.Content;
+
+        try
+        {
+            if (!isNotes)
+                return await m_ImageRepository.DownloadFileToStreamAsync(key);
+
+            var readers = IconReaders.GetOrCreateValue(m_ImageRepository);
+            var reader = readers.GetOrAdd(key, static (_, repo) =>
+                new QueuedImageReader(repo, maxConcurrency: 1, limitFallbackDownloads: false), m_ImageRepository);
+            return await reader.OpenAsync(key);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to download image {FileName} from ImageRepository", key);
+            return null;
         }
     }
 }

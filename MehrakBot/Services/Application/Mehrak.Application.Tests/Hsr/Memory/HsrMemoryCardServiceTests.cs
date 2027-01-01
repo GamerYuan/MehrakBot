@@ -36,6 +36,33 @@ public class HsrMemoryCardServiceTests
         await m_Service.InitializeAsync();
     }
 
+    [TearDown]
+    public void TearDown() => m_Service?.Dispose();
+
+    [Test]
+    public async Task GetCardAsync_ConcurrentLayoutsMatchIndependentRenders()
+    {
+        async Task<byte[]> RenderAsync(int id, string nickname)
+        {
+            var json = await File.ReadAllTextAsync(Path.Combine(TestDataPath, "Hsr", $"Moc_TestData_{id}.json"));
+            var data = JsonSerializer.Deserialize<HsrMemoryInformation>(json)!;
+            var profile = new GameProfileDto { GameUid = TestUid, Nickname = nickname, Level = 70 };
+            var context = new BaseCardGenerationContext<HsrMemoryInformation>(TestUserId, data, profile);
+            context.SetParameter("server", Server.Asia);
+            await using var stream = await m_Service.GetCardAsync(context);
+            return await System.Security.Cryptography.SHA256.HashDataAsync(stream);
+        }
+
+        var cases = new[] { (1, "First"), (7, "Second"), (1, "Third"), (3, "Fourth") };
+        var concurrent = await Task.WhenAll(cases.Select(c => RenderAsync(c.Item1, c.Item2)));
+        Assert.That(concurrent[0], Is.Not.EqualTo(concurrent[2]));
+        for (var i = 0; i < cases.Length; i++)
+        {
+            var (id, nickname) = cases[i];
+            Assert.That(concurrent[i], Is.EqualTo(await RenderAsync(id, nickname)));
+        }
+    }
+
     [Test]
     [TestCase("Moc_TestData_1.json")]
     [TestCase("Moc_TestData_2.json")]
@@ -84,6 +111,29 @@ public class HsrMemoryCardServiceTests
         Assert.That(bytes, Is.Not.Empty);
         using var goldenStream = new MemoryStream(goldenImage);
         Assert.That(memoryStream, IsImage.IdenticalTo(goldenStream));
+    }
+
+    [Test]
+    public async Task GetCardAsync_DuplicateAndUnknownFloors_UsesFirstMatchingRecord()
+    {
+        await using var file = File.OpenRead(Path.Combine(TestDataPath, "Hsr", "Moc_TestData_6.json"));
+        var data = (await JsonSerializer.DeserializeAsync<HsrMemoryInformation>(file))!;
+        var context = new BaseCardGenerationContext<HsrMemoryInformation>(TestUserId, data, GetTestUserGameData());
+        context.SetParameter("server", Server.Asia);
+
+        await using var original = await m_Service.GetCardAsync(context);
+        var floors = data.AllFloorDetail!;
+        var first = floors.Single();
+        floors.Add(new FloorDetail { Name = first.Name, IsFast = !first.IsFast, StarNum = first.StarNum + 1 });
+        floors.Add(new FloorDetail { Name = "Unknown" });
+        floors.Add(new FloorDetail { Name = "Out of range (XIII)" });
+
+        await using var repeated = await m_Service.GetCardAsync(context);
+        using var expected = new MemoryStream();
+        using var actual = new MemoryStream();
+        await original.CopyToAsync(expected);
+        await repeated.CopyToAsync(actual);
+        Assert.That(actual.ToArray(), Is.EqualTo(expected.ToArray()));
     }
 
     private static GameProfileDto GetTestUserGameData()
